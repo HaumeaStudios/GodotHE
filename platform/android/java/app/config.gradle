@@ -137,7 +137,7 @@ ext.generateGodotLibraryVersion = { List<String> requiredKeys ->
                         statusCode = 3
                     } else if (statusValue.startsWith("rc")) {
                         statusCode = 4
-                    } else if (statusValue.startsWith("stable")) {
+                    } else if (statusValue.startsWith("stable") || statusValue.startsWith("he")) {
                         statusCode = 5
                     } else {
                         statusCode = 0
@@ -185,7 +185,7 @@ ext.getGodotPublishVersion = { ->
     String versionName = ""
     int versionCode = 1
     (versionName, versionCode) = generateGodotLibraryVersion(requiredKeys)
-    if (!versionName.endsWith("stable")) {
+    if (!versionName.endsWith("stable") && !versionName.contains(".he.")) {
         versionName += "-SNAPSHOT"
     }
     return versionName

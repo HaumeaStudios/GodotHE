@@ -32,6 +32,7 @@
 
 #include "core/config/engine.h"
 #include "core/error/error_list.h"
+#include "core/he_version.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/json.h"
@@ -76,6 +77,9 @@ void ExportTemplateManager::_request_mirrors() {
 	if (!strcmp(GODOT_VERSION_STATUS, "dev") || !strcmp(GODOT_VERSION_STATUS, "beta") || !strcmp(GODOT_VERSION_STATUS, "rc")) {
 		_set_empty_mirror_list();
 		mirrors_list->set_tooltip_text(TTRC("Official export templates aren't available for development builds."));
+	} else if (godot_he_is_build()) {
+		_set_empty_mirror_list();
+		mirrors_list->set_tooltip_text(TTRC("Official export templates aren't available for Godot HE builds."));
 #ifdef REAL_T_IS_DOUBLE
 	} else if (true) {
 		_set_empty_mirror_list();

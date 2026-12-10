@@ -103,6 +103,8 @@ const PackedStringArray ProjectSettings::_get_supported_features() {
 	features.append(GODOT_VERSION_BRANCH "." _MKSTR(GODOT_VERSION_PATCH));
 	features.append(GODOT_VERSION_FULL_CONFIG);
 	features.append(GODOT_VERSION_FULL_BUILD);
+	features.append(GODOT_VERSION_NUMBER ".stable" GODOT_VERSION_MODULE_CONFIG);
+	features.append(GODOT_VERSION_NUMBER ".stable" GODOT_VERSION_MODULE_CONFIG ".official");
 
 #ifdef RD_ENABLED
 #ifdef FORWARD_RD_ENABLED

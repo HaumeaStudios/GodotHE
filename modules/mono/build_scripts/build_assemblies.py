@@ -279,7 +279,7 @@ def generate_sdk_package_versions():
     version_status = version_info["status"]
     godotsharp_version_str = "{major}.{minor}.{patch}".format(**version_info)
     godot_dotnet_version_str = "{major}.{minor}.{patch}".format(**version_info)
-    if version_status == "stable":
+    if version_status == "stable" or version_status.startswith("he."):
         # For stable versions, use the latest revision version available
         # of the Godot .NET packages.
         godot_dotnet_version_str = ".*"

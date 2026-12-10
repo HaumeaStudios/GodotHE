@@ -30,6 +30,7 @@
 
 #include "engine_update_label.h"
 
+#include "core/he_version.h"
 #include "core/io/json.h"
 #include "core/object/callable_mp.h"
 #include "core/os/os.h"
@@ -83,7 +84,7 @@ void EngineUpdateLabel::_http_request_completed(int p_result, int p_response_cod
 
 	UpdateMode update_mode = UpdateMode(int(EDITOR_GET("network/connection/check_for_updates")));
 	if (update_mode == UpdateMode::AUTO) {
-		if (_get_version_type(GODOT_VERSION_STATUS) == VersionType::STABLE) {
+		if (_get_version_type(godot_he_get_release_status()) == VersionType::STABLE) {
 			update_mode = UpdateMode::NEWEST_STABLE;
 		} else {
 			update_mode = UpdateMode::NEWEST_UNSTABLE;
@@ -141,7 +142,7 @@ void EngineUpdateLabel::_http_request_completed(int p_result, int p_response_cod
 		}
 
 		int current_version_index;
-		VersionType current_version_type = _get_version_type(GODOT_VERSION_STATUS, &current_version_index);
+		VersionType current_version_type = _get_version_type(godot_he_get_release_status(), &current_version_index);
 
 		if (int(release_type) > int(current_version_type)) {
 			break;

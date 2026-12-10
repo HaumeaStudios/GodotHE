@@ -36,6 +36,7 @@ TEST_FORCE_LINK(test_project_settings)
 #include "core/io/dir_access.h"
 #include "core/object/message_queue.h"
 #include "core/variant/variant.h"
+#include "core/version.h"
 #include "tests/signal_watcher.h"
 #include "tests/test_utils.h"
 
@@ -227,5 +228,12 @@ TEST_CASE("[ProjectSettings] No tracking when setting same value") {
 
 	CHECK_EQ(count_before, count_after);
 }
+
+#ifdef TOOLS_ENABLED
+TEST_CASE("[ProjectSettings] Features pinned in official Godot stay supported") {
+	const PackedStringArray pinned = { GODOT_VERSION_NUMBER ".stable" GODOT_VERSION_MODULE_CONFIG };
+	CHECK(ProjectSettings::get_unsupported_features(pinned).is_empty());
+}
+#endif // TOOLS_ENABLED
 
 } // namespace TestProjectSettings
