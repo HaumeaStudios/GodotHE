@@ -48,6 +48,7 @@
 #include "editor/gui/editor_file_dialog.h"
 #include "editor/gui/editor_icon_manager.h"
 #include "editor/gui/editor_title_bar.h"
+#include "editor/gui/editor_window_frame.h"
 #include "editor/gui/editor_version_button.h"
 #include "editor/inspector/editor_inspector.h"
 #include "editor/project_manager/engine_update_label.h"
@@ -1463,6 +1464,7 @@ ProjectManager::ProjectManager() {
 			EditorSettings::create();
 		}
 		EditorSettings::get_singleton()->set_optimize_save(false); // Just write settings as they come.
+		EditorWindowFrame::decorate_dialogs();
 
 		{
 			bool agile_input_event_flushing = EDITOR_GET("input/buffering/agile_event_flushing");
@@ -1646,6 +1648,9 @@ ProjectManager::ProjectManager() {
 			right_menu_spacer = memnew(Control);
 			right_menu_spacer->set_mouse_filter(Control::MOUSE_FILTER_PASS);
 			title_bar->add_child(right_menu_spacer);
+		}
+		if (EditorWindowFrame::is_enabled()) {
+			title_bar->add_child(memnew(EditorWindowControls));
 		}
 	}
 
@@ -2108,6 +2113,12 @@ ProjectManager::ProjectManager() {
 		}
 		project_list->update_project_list();
 		initialized = true;
+	}
+
+	if (EditorWindowFrame::is_enabled()) {
+		EditorWindowFrame::apply_to_main_window();
+		add_child(memnew(EditorWindowEdges));
+		title_bar->set_can_move_window(true);
 	}
 
 	// Extend menu bar to window title.

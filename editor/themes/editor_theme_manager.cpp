@@ -297,7 +297,7 @@ EditorThemeManager::ThemeConfiguration EditorThemeManager::_create_theme_config(
 		Color system_accent_color = display_server->get_accent_color();
 
 		if (follow_system_theme) {
-			String dark_theme = "Default";
+			String dark_theme = "Haumea";
 			String light_theme = "Light";
 
 			config.preset = light_theme; // Assume light theme if we can't detect system theme attributes.
@@ -344,6 +344,11 @@ EditorThemeManager::ThemeConfiguration EditorThemeManager::_create_theme_config(
 			} else if (config.preset == "Gray") {
 				preset_accent_color = Color(0.44, 0.73, 0.98);
 				preset_base_color = Color(0.24, 0.24, 0.24);
+			} else if (config.preset == "Haumea") {
+				preset_accent_color = Color(0.15, 0.54, 0.93);
+				preset_base_color = Color(0.118, 0.118, 0.125);
+				preset_contrast = 0.25;
+				preset_draw_extra_borders = true;
 			} else if (config.preset == "Light") {
 				preset_accent_color = Color(0.18, 0.50, 1.00);
 				preset_base_color = Color(0.9, 0.9, 0.9);

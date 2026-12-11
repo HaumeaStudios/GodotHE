@@ -462,6 +462,12 @@ public:
 	Vector<Control *> get_all_editors() const;
 	void focus_active_editor();
 
+	String get_document_title(Control *p_editor) const;
+	String get_document_path(Control *p_editor) const;
+	Ref<Texture2D> get_document_icon(Control *p_editor) const;
+	void activate_document(Control *p_editor);
+	void close_document(Control *p_editor);
+
 	Vector<String> _get_breakpoints();
 	void get_breakpoints(List<String> *p_breakpoints);
 

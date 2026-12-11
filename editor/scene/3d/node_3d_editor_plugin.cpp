@@ -46,6 +46,7 @@
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "editor/editor_undo_redo_manager.h"
+#include "editor/gui/editor_he_widgets.h"
 #include "editor/gui/editor_icon_manager.h"
 #include "editor/gui/editor_spin_slider.h"
 #include "editor/gui/editor_toolbar_group.h"
@@ -2750,6 +2751,10 @@ void Node3DEditor::set_can_preview(Camera3D *p_preview) {
 	viewports[last_used_viewport]->switch_preview_camera(p_preview);
 }
 
+void Node3DEditor::toggle_grid() {
+	_menu_item_pressed(MENU_VIEW_GRID);
+}
+
 VSplitContainer *Node3DEditor::get_shader_split() {
 	return shader_split;
 }
@@ -3404,6 +3409,9 @@ Node3DEditor::Node3DEditor() {
 	// Main toolbars.
 	// Split into separate `HBoxContainer` so they can wrap onto multiple lines as the window width decreases (the parent is a `FlowContainer`).
 	// These are not grouped by any particular criteria. Only some of the end children are grouped separately, based on their separators.
+	EditorHEButton::add_view_switch(main_flow, "3D");
+	EditorHEButton::add_tool_modes(main_flow);
+
 	HBoxContainer *tool_button_hbox = EditorToolbarGroup::create(main_flow);
 
 	tool_button[TOOL_MODE_TRANSFORM] = memnew(Button);
@@ -3721,6 +3729,7 @@ Node3DEditor::Node3DEditor() {
 	context_toolbar_hbox = memnew(HBoxContainer);
 	context_toolbar_panel->add_child(context_toolbar_hbox);
 	main_flow->add_child(context_toolbar_panel);
+	EditorHEButton::add_toolbar_status(toolbar_margin, main_flow);
 
 	// Get the view menu popup and have it stay open when a checkable item is selected
 	p = view_layout_menu->get_popup();

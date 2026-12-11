@@ -24,6 +24,7 @@ common_win = [
     "rendering_context_driver_vulkan_windows.cpp",
     "drop_target_windows.cpp",
     "winrt_utils.cpp",
+    "window_fade_windows.cpp",
     "tts_windows.cpp",
     "tts_driver_sapi.cpp",
     "tts_driver_onecore.cpp",

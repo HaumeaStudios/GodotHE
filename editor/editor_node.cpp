@@ -60,6 +60,7 @@
 #include "editor/debugger/script_editor_debugger.h"
 #include "editor/doc/editor_help.h"
 #include "editor/docks/editor_dock_manager.h"
+#include "editor/docks/editor_main_area.h"
 #include "editor/docks/filesystem_dock.h"
 #include "editor/docks/groups_dock.h"
 #include "editor/docks/history_dock.h"
@@ -87,7 +88,11 @@
 #include "editor/gui/editor_file_dialog.h"
 #include "editor/gui/editor_icon_manager.h"
 #include "editor/gui/editor_quick_open_dialog.h"
+#include "editor/gui/editor_he_widgets.h"
+#include "editor/gui/editor_header.h"
+#include "editor/gui/editor_splash.h"
 #include "editor/gui/editor_title_bar.h"
+#include "editor/gui/editor_window_frame.h"
 #include "editor/gui/editor_toaster.h"
 #include "editor/gui/progress_dialog.h"
 #include "editor/gui/window_wrapper.h"
@@ -1579,6 +1584,7 @@ void EditorNode::_sources_changed(bool p_exist) {
 		for (const String &arg : OS::get_singleton()->get_cmdline_args()) {
 			if (arg == "--run-upgrade-tool") {
 				project_upgrade_tool->prepare_upgrade();
+				EditorSplash::close();
 				return;
 			}
 		}
@@ -1618,6 +1624,30 @@ void EditorNode::_sources_changed(bool p_exist) {
 		}
 
 		get_tree()->create_timer(1.0f)->connect("timeout", callable_mp(this, &EditorNode::_remove_lock_file));
+
+		// Everything is loaded at this point, but the first frames still have work to do.
+		if (EditorSplash::is_active()) {
+			EditorSplash::set_status(TTR("Preparing editor..."));
+			splash_deadline = OS::get_singleton()->get_ticks_msec() + 30000;
+			get_tree()->connect("process_frame", callable_mp(this, &EditorNode::_close_splash_when_ready));
+		}
+	}
+}
+
+void EditorNode::_close_splash_when_ready() {
+	const uint64_t now = OS::get_singleton()->get_ticks_msec();
+	const bool stalled = now - splash_last_frame > 250;
+	splash_last_frame = now;
+
+	const bool loading = EditorFileSystem::get_singleton()->is_scanning() || EditorFileSystem::get_singleton()->is_importing() || ProgressDialog::get_singleton()->has_tasks();
+	if (loading || stalled) {
+		splash_settled_since = now;
+	}
+
+	// Show the editor once it has been running smoothly for a moment.
+	if (!loading && (now - splash_settled_since >= 1000 || now >= splash_deadline)) {
+		get_tree()->disconnect("process_frame", callable_mp(this, &EditorNode::_close_splash_when_ready));
+		EditorSplash::close();
 	}
 }
 
@@ -1788,6 +1818,7 @@ Error EditorNode::load_resource(const String &p_resource, bool p_ignore_broken_d
 	}
 
 	InspectorDock::get_singleton()->edit_resource(res);
+	scene_tabs->add_resource_document(res);
 	return OK;
 }
 
@@ -5693,7 +5724,7 @@ void EditorNode::_project_run_started() {
 		log->clear();
 	}
 
-	int action_on_play = EDITOR_GET("run/bottom_panel/action_on_play");
+	int action_on_play = EDITOR_GET("run/bottom_panel/he_action_on_play");
 	if (action_on_play == ACTION_ON_PLAY_OPEN_OUTPUT) {
 		editor_dock_manager->open_dock(log, true);
 	} else if (action_on_play == ACTION_ON_PLAY_OPEN_DEBUGGER) {
@@ -6483,7 +6514,7 @@ void EditorNode::_save_editor_layout() {
 	Ref<ConfigFile> config;
 	config.instantiate();
 	// Load and amend existing config if it exists.
-	config->load(EditorPaths::get_singleton()->get_project_settings_dir().path_join("editor_layout.cfg"));
+	_load_layout_file(config);
 
 	editor_dock_manager->save_docks_to_config(config, "docks");
 	_save_open_scenes_to_config(config);
@@ -6491,7 +6522,8 @@ void EditorNode::_save_editor_layout() {
 	_save_window_settings_to_config(config, "EditorWindow");
 	editor_data.get_plugin_window_layout(config);
 
-	config->save(EditorPaths::get_singleton()->get_project_settings_dir().path_join("editor_layout.cfg"));
+	DirAccess::make_dir_recursive_absolute(_get_he_layout_path().get_base_dir());
+	config->save(_get_he_layout_path());
 }
 
 void EditorNode::_save_open_scenes_to_config(Ref<ConfigFile> p_layout) {
@@ -6509,6 +6541,29 @@ void EditorNode::_save_open_scenes_to_config(Ref<ConfigFile> p_layout) {
 	p_layout->set_value(EDITOR_NODE_CONFIG_SECTION, "current_scene", currently_edited_scene_path);
 }
 
+String EditorNode::_get_he_layout_path() const {
+	return EditorPaths::get_singleton()->get_project_settings_dir().get_base_dir().path_join("he/editor_layout.cfg");
+}
+
+Error EditorNode::_load_layout_file(Ref<ConfigFile> p_config) const {
+	if (FileAccess::exists(_get_he_layout_path())) {
+		return p_config->load(_get_he_layout_path());
+	}
+
+	const Error err = p_config->load(EditorPaths::get_singleton()->get_project_settings_dir().path_join("editor_layout.cfg"));
+	if (err == OK && default_layout.is_valid()) {
+		// First run of this project in Godot HE: keep the session, but start with the HE dock layout.
+		if (p_config->has_section("docks")) {
+			p_config->erase_section("docks");
+		}
+		for (const String &key : default_layout->get_section_keys("docks")) {
+			p_config->set_value("docks", key, default_layout->get_value("docks", key));
+		}
+		p_config->set_value(EDITOR_NODE_CONFIG_SECTION, "bottom_panel_offsets", default_layout->get_value(EDITOR_NODE_CONFIG_SECTION, "bottom_panel_offsets"));
+	}
+	return err;
+}
+
 void EditorNode::save_editor_layout_delayed() {
 	editor_layout_save_delay_timer->start();
 }
@@ -6518,7 +6573,7 @@ void EditorNode::_load_editor_layout() {
 	ep.step(TTR("Loading editor layout..."), 0, true);
 	Ref<ConfigFile> config;
 	config.instantiate();
-	Error err = config->load(EditorPaths::get_singleton()->get_project_settings_dir().path_join("editor_layout.cfg"));
+	Error err = _load_layout_file(config);
 	if (err != OK) { // No config.
 		// If config is not found, expand the res:// folder and favorites by default.
 		TreeItem *root = FileSystemDock::get_singleton()->get_tree_control()->get_item_with_metadata("res://", 0);
@@ -6536,6 +6591,7 @@ void EditorNode::_load_editor_layout() {
 		} else {
 			ep.step(TTR("Loading docks..."), 1, true);
 			// Initialize some default values.
+			editor_dock_manager->load_docks_from_config(default_layout, "docks", true);
 			bottom_panel->load_layout_from_config(default_layout, EDITOR_NODE_CONFIG_SECTION);
 		}
 	} else {
@@ -6668,7 +6724,7 @@ bool EditorNode::has_scenes_in_session() {
 	}
 	Ref<ConfigFile> config;
 	config.instantiate();
-	Error err = config->load(EditorPaths::get_singleton()->get_project_settings_dir().path_join("editor_layout.cfg"));
+	Error err = _load_layout_file(config);
 	if (err != OK) {
 		return false;
 	}
@@ -8626,6 +8682,8 @@ EditorNode::EditorNode() {
 	if (!EditorSettings::get_singleton()) {
 		EditorSettings::create();
 	}
+	// Before any dialog enters the tree.
+	EditorWindowFrame::decorate_dialogs();
 
 	ED_SHORTCUT("editor/lock_selected_nodes", TTRC("Lock Selected Node(s)"), KeyModifierMask::CMD_OR_CTRL | Key::L);
 	ED_SHORTCUT("editor/unlock_selected_nodes", TTRC("Unlock Selected Node(s)"), KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::SHIFT | Key::L);
@@ -8921,7 +8979,12 @@ EditorNode::EditorNode() {
 	gui_base->add_child(main_vbox);
 
 	title_bar = memnew(EditorTitleBar);
-	main_vbox->add_child(title_bar);
+#endif
+
+	EditorHeader *header = memnew(EditorHeader);
+	main_vbox->add_child(header);
+#ifndef ANDROID_ENABLED
+	header->add_menu_row(title_bar);
 #endif
 
 	DockSplitContainer *main_vsplit = memnew(DockSplitContainer);
@@ -8933,7 +8996,10 @@ EditorNode::EditorNode() {
 	main_hsplit = memnew(DockSplitContainer);
 	main_hsplit->set_name("DockHSplitMain");
 	main_hsplit->set_v_size_flags(Control::SIZE_EXPAND_FILL);
-	main_vsplit->add_child(main_hsplit);
+
+	EditorMainArea *main_area = memnew(EditorMainArea);
+	main_area->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	main_vsplit->add_child(main_area);
 
 	left_l_vsplit = memnew(DockSplitContainer);
 	left_l_vsplit->set_name("DockVSplitLeftL");
@@ -8983,7 +9049,7 @@ EditorNode::EditorNode() {
 
 	VBoxContainer *center_vb = memnew(VBoxContainer);
 	center_vb->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-	main_hsplit->add_child(center_vb);
+	main_hsplit->add_child(main_area->get_placeholder());
 
 	center_split = memnew(DockSplitContainer);
 	center_split->set_name("DockVSplitCenter");
@@ -9066,6 +9132,7 @@ EditorNode::EditorNode() {
 	editor_dock_manager->add_vsplit(right_r_vsplit);
 
 	editor_dock_manager->set_main_vsplit(main_vsplit);
+	main_area->setup(center_vb, main_hsplit);
 	editor_dock_manager->set_main_hsplit(main_hsplit);
 	editor_dock_manager->set_bottom_hsplit(bottom_hsplit);
 
@@ -9096,7 +9163,8 @@ EditorNode::EditorNode() {
 	top_split->add_child(srt);
 
 	scene_tabs = memnew(EditorSceneTabs);
-	srt->add_child(scene_tabs);
+	scene_tabs->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	header->add_document_control(scene_tabs);
 	scene_tabs->connect("tab_changed", callable_mp(this, &EditorNode::_set_current_scene));
 	scene_tabs->connect("tab_closed", callable_mp(this, &EditorNode::_scene_tab_closed));
 
@@ -9114,8 +9182,10 @@ EditorNode::EditorNode() {
 	editor_main_screen = memnew(EditorMainScreen);
 	srt->add_child(editor_main_screen);
 	title_bar->set_center_control(editor_main_screen->get_internal_container());
+	editor_main_screen->get_internal_container()->hide();
 
 	editor_dock_manager->register_dock_slot(editor_main_screen);
+	editor_main_screen->connect("tab_changed", callable_mp(scene_tabs, &EditorSceneTabs::queue_update).unbind(1));
 
 	scene_root = memnew(SubViewport);
 	scene_root->set_auto_translate_mode(AUTO_TRANSLATE_MODE_ALWAYS);
@@ -9344,7 +9414,7 @@ EditorNode::EditorNode() {
 
 	project_run_bar = memnew(EditorRunBar);
 	project_run_bar->set_mouse_filter(Control::MOUSE_FILTER_STOP);
-	title_bar->add_child(project_run_bar);
+	header->add_document_control(project_run_bar);
 	project_run_bar->connect("play_pressed", callable_mp(this, &EditorNode::_project_run_started));
 	project_run_bar->connect("stop_pressed", callable_mp(this, &EditorNode::_project_run_stopped));
 
@@ -9435,7 +9505,6 @@ EditorNode::EditorNode() {
 	filesystem_dock->connect("instantiate", callable_mp(this, &EditorNode::_instantiate_request));
 	filesystem_dock->connect("display_mode_changed", callable_mp(this, &EditorNode::_save_editor_layout));
 	get_project_settings()->connect_filesystem_dock_signals(filesystem_dock);
-	editor_dock_manager->add_dock(filesystem_dock);
 
 	memnew(InspectorDock(editor_data));
 	editor_dock_manager->add_dock(InspectorDock::get_singleton());
@@ -9462,8 +9531,14 @@ EditorNode::EditorNode() {
 	center_split->add_child(bottom_panel);
 	center_split->set_dragger_visibility(SplitContainer::DRAGGER_HIDDEN);
 
+	editor_dock_manager->add_dock(filesystem_dock);
+
 	log = memnew(EditorLog);
 	editor_dock_manager->add_dock(log);
+	editor_dock_manager->add_dock(memnew(EditorPlaceholderDock("Cmd", "Terminal")));
+	editor_dock_manager->add_dock(memnew(EditorPlaceholderDock("Source Control", "VcsBranches")));
+	editor_dock_manager->add_dock(memnew(EditorPlaceholderDock("Tests", "StatusSuccess")));
+	editor_dock_manager->add_dock(memnew(EditorPlaceholderDock("MCP", "ExternalLink")));
 
 	center_split->connect(SceneStringName(resized), callable_mp(this, &EditorNode::_vp_resized));
 
@@ -9834,6 +9909,12 @@ EditorNode::EditorNode() {
 	add_child(screenshot_timer);
 	screenshot_timer->set_owner(get_owner());
 
+	if (EditorWindowFrame::is_enabled()) {
+		EditorWindowFrame::apply_to_main_window();
+		gui_base->add_child(memnew(EditorWindowEdges));
+	}
+
+
 	// Extend menu bar to window title.
 	if (can_expand) {
 		DisplayServer::get_singleton()->process_events();
@@ -9860,21 +9941,16 @@ EditorNode::EditorNode() {
 	{
 		const String scene_key = SceneTreeDock::get_singleton()->get_effective_layout_key();
 		const String import_key = ImportDock::get_singleton()->get_effective_layout_key();
-		default_layout->set_value(docks_section, DockTabContainer::get_config_key(EditorDock::DOCK_SLOT_LEFT_UR), vformat("%s,%s", scene_key, import_key));
-		default_layout->set_value(docks_section, DockTabContainer::get_config_key(EditorDock::DOCK_SLOT_LEFT_UR) + "_selected_tab_idx", 0);
-	}
-	{
-		const String filesystem_key = filesystem_dock->get_effective_layout_key();
-		const String history_key = history_dock->get_effective_layout_key();
-		default_layout->set_value(docks_section, DockTabContainer::get_config_key(EditorDock::DOCK_SLOT_LEFT_BR), vformat("%s,%s", filesystem_key, history_key));
-		default_layout->set_value(docks_section, DockTabContainer::get_config_key(EditorDock::DOCK_SLOT_LEFT_BR) + "_selected_tab_idx", 0);
+		default_layout->set_value(docks_section, DockTabContainer::get_config_key(EditorDock::DOCK_SLOT_RIGHT_UL), vformat("%s,%s", scene_key, import_key));
+		default_layout->set_value(docks_section, DockTabContainer::get_config_key(EditorDock::DOCK_SLOT_RIGHT_UL) + "_selected_tab_idx", 0);
 	}
 	{
 		const String inspector_key = InspectorDock::get_singleton()->get_effective_layout_key();
 		const String signals_key = SignalsDock::get_singleton()->get_effective_layout_key();
 		const String groups_key = GroupsDock::get_singleton()->get_effective_layout_key();
-		default_layout->set_value(docks_section, DockTabContainer::get_config_key(EditorDock::DOCK_SLOT_RIGHT_UL), vformat("%s,%s,%s", inspector_key, signals_key, groups_key));
-		default_layout->set_value(docks_section, DockTabContainer::get_config_key(EditorDock::DOCK_SLOT_RIGHT_UL) + "_selected_tab_idx", 0);
+		const String history_key = history_dock->get_effective_layout_key();
+		default_layout->set_value(docks_section, DockTabContainer::get_config_key(EditorDock::DOCK_SLOT_RIGHT_BL), vformat("%s,%s,%s,%s", inspector_key, signals_key, groups_key, history_key));
+		default_layout->set_value(docks_section, DockTabContainer::get_config_key(EditorDock::DOCK_SLOT_RIGHT_BL) + "_selected_tab_idx", 0);
 	}
 	{
 		const String _2d_key = CanvasItemEditor::get_singleton()->get_effective_layout_key();
@@ -9891,12 +9967,12 @@ EditorNode::EditorNode() {
 		default_layout->set_value(docks_section, DockTabContainer::get_config_key(EditorDock::DOCK_SLOT_MAIN_SCREEN), vformat("%s,%s,%s,%s,%s", _2d_key, _3d_key, script_key, game_key, asset_lib_key));
 	}
 
-	int hsplits[] = { 0, dock_hsize, -dock_hsize, 0 };
+	int hsplits[] = { 0, 0, -dock_hsize, 0 };
 	for (int i = 0; i < (int)std_size(hsplits); i++) {
 		default_layout->set_value(docks_section, "dock_hsplit_" + itos(i + 1), hsplits[i]);
 	}
 	for (int i = 0; i < editor_dock_manager->get_vsplit_count(); i++) {
-		default_layout->set_value(docks_section, "dock_split_" + itos(i + 1), 0);
+		default_layout->set_value(docks_section, "dock_split_" + itos(i + 1), i == 2 ? -80 : 0);
 	}
 
 	{
@@ -9906,6 +9982,7 @@ EditorNode::EditorNode() {
 
 		Dictionary offsets;
 		offsets[output_key] = -270;
+		offsets[filesystem_dock->get_effective_layout_key()] = -320;
 		offsets[audio_key] = -450;
 		offsets[shader_key] = -348;
 		default_layout->set_value(EDITOR_NODE_CONFIG_SECTION, "bottom_panel_offsets", offsets);

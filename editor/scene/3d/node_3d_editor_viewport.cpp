@@ -49,6 +49,7 @@
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "editor/editor_undo_redo_manager.h"
+#include "editor/gui/editor_he_widgets.h"
 #include "editor/plugins/editor_plugin_list.h"
 #include "editor/run/editor_run_bar.h"
 #include "editor/scene/3d/node_3d_editor_constants.h"
@@ -3141,6 +3142,32 @@ bool Node3DEditorViewport::_is_shortcut_empty(const String &p_name) {
 	return check_shortcut->get_events().is_empty();
 }
 
+void Node3DEditorViewport::_toggle_lit() {
+	PopupMenu *popup = view_display_menu->get_popup();
+	const bool unshaded = popup->is_item_checked(popup->get_item_index(VIEW_DISPLAY_UNSHADED));
+	_menu_option(unshaded ? VIEW_DISPLAY_NORMAL : VIEW_DISPLAY_UNSHADED);
+}
+
+void Node3DEditorViewport::_add_viewport_pills(HBoxContainer *p_container) {
+	lit_pill = EditorHEButton::create(TTRC("Lit"), SNAME("DirectionalLight3D"), String());
+	lit_pill->set_tooltip_text(TTRC("Toggle the unshaded display mode."));
+	lit_pill->connect(SceneStringName(pressed), callable_mp(this, &Node3DEditorViewport::_toggle_lit));
+	grid_pill = EditorHEButton::create(TTRC("Grid"), SNAME("GridToggle"), String());
+	grid_pill->set_tooltip_text(TTRC("Toggle the grid."));
+	grid_pill->connect(SceneStringName(pressed), callable_mp(spatial_editor, &Node3DEditor::toggle_grid));
+
+	for (Button *pill : { lit_pill, grid_pill }) {
+		pill->set_v_size_flags(SIZE_SHRINK_BEGIN);
+		p_container->add_child(pill);
+	}
+}
+
+void Node3DEditorViewport::_update_viewport_pills() {
+	const PopupMenu *popup = view_display_menu->get_popup();
+	lit_pill->set_text(popup->is_item_checked(popup->get_item_index(VIEW_DISPLAY_UNSHADED)) ? TTRC("Unlit") : TTRC("Lit"));
+	grid_pill->set_modulate(Color(1, 1, 1, spatial_editor->is_grid_enabled() ? 1.0 : 0.5));
+}
+
 void Node3DEditorViewport::set_message(const String &p_message, float p_time) {
 	message = p_message;
 	message_time = p_time;
@@ -3302,6 +3329,8 @@ void Node3DEditorViewport::_notification(int p_what) {
 		} break;
 
 		case NOTIFICATION_PROCESS: {
+			_update_viewport_pills();
+
 			if (ruler->is_inside_tree() && ruler_start_point->is_visible()) {
 				Vector3 start_pos = ruler_start_point->get_global_position();
 				Vector3 end_pos = ruler_end_point->get_global_position();
@@ -3898,6 +3927,11 @@ void Node3DEditorViewport::_notification(int p_what) {
 			override_label_colors(follow_mode);
 			override_control_stylebox(preview_camera, information_3d_stylebox);
 			override_label_colors(preview_camera);
+			for (Button *pill : { lit_pill, grid_pill }) {
+				override_control_stylebox(pill, information_3d_stylebox);
+				override_label_colors(pill);
+				pill->set_custom_minimum_size(Size2(0, view_display_menu->get_combined_minimum_size().y));
+			}
 
 			frame_time_gradient->set_color(0, get_theme_color(SNAME("success_color_dark_background"), EditorStringName(Editor)));
 			frame_time_gradient->set_color(1, get_theme_color(SNAME("warning_color_dark_background"), EditorStringName(Editor)));
@@ -7117,6 +7151,8 @@ Node3DEditorViewport::Node3DEditorViewport(Node3DEditor *p_spatial_editor, int p
 	ED_SHORTCUT("spatial_editor/reset_transform_position", TTRC("Reset Position"), KeyModifierMask::ALT + Key::W);
 	ED_SHORTCUT("spatial_editor/reset_transform_rotation", TTRC("Reset Rotation"), KeyModifierMask::ALT + Key::E);
 	ED_SHORTCUT("spatial_editor/reset_transform_scale", TTRC("Reset Scale"), KeyModifierMask::ALT + Key::R);
+
+	_add_viewport_pills(hbox);
 
 	translation_preview_button = memnew(EditorTranslationPreviewButton);
 	hbox->add_child(translation_preview_button);

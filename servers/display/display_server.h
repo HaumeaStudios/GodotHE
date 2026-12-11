@@ -370,6 +370,11 @@ protected:
 	static bool _get_window_early_clear_override(Color &r_color);
 
 public:
+	// Set before creating the display server to keep the main window out of sight until it is uncloaked. Windows only.
+	static inline bool cloak_main_window = false;
+	// Fades borderless subwindows in and out, except popups. Windows only.
+	static inline bool animate_subwindows = false;
+
 	static void set_early_window_clear_color_override(bool p_enabled, Color p_color = Color(0, 0, 0, 0));
 
 	virtual Vector<DisplayServerEnums::WindowID> get_window_list() const = 0;
@@ -493,6 +498,8 @@ public:
 
 	virtual void enable_for_stealing_focus(ProcessID pid);
 
+	// Hides the given screen area of an embedded process window, so the editor below shows through. Windows only.
+	virtual void embed_process_set_cutout(ProcessID p_pid, const Rect2i &p_rect, int p_radius) {}
 	virtual Error embed_process(DisplayServerEnums::WindowID p_window, ProcessID p_pid, const Rect2i &p_rect, bool p_visible, bool p_grab_focus);
 	virtual Error request_close_embedded_process(ProcessID p_pid);
 	virtual Error remove_embedded_process(ProcessID p_pid);

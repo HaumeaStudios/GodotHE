@@ -463,6 +463,9 @@ private:
 
 	bool requested_first_scan = false;
 	bool waiting_for_first_scan = true;
+	uint64_t splash_settled_since = 0;
+	uint64_t splash_last_frame = 0;
+	uint64_t splash_deadline = 0;
 	bool load_editor_layout_done = false;
 	bool resource_counter_queued = false;
 
@@ -590,6 +593,7 @@ private:
 	void _resources_reimporting(const Vector<String> &p_resources);
 	void _resources_reimported(const Vector<String> &p_resources);
 	void _sources_changed(bool p_exist);
+	void _close_splash_when_ready();
 	void _remove_lock_file();
 
 	void _node_renamed();
@@ -1020,6 +1024,8 @@ public:
 	bool is_scene_in_use(const String &p_path);
 
 	void save_editor_layout_delayed();
+	String _get_he_layout_path() const;
+	Error _load_layout_file(Ref<ConfigFile> p_config) const;
 	void save_default_environment();
 
 	void open_export_template_manager();

@@ -40,6 +40,7 @@
 #include "editor/export/editor_export_platform.h"
 #include "editor/export/editor_export_preset.h"
 #include "editor/gui/editor_bottom_panel.h"
+#include "editor/gui/editor_he_widgets.h"
 #include "editor/gui/editor_quick_open_dialog.h"
 #include "editor/gui/editor_toaster.h"
 #include "editor/run/editor_run_native.h"
@@ -622,6 +623,9 @@ EditorRunBar::EditorRunBar() {
 	}
 
 	play_button = memnew(Button);
+	for (const char *color : { "icon_normal_color", "icon_hover_color" }) {
+		play_button->add_theme_color_override(color, Color(0.36, 0.8, 0.36));
+	}
 	main_hbox->add_child(play_button);
 	play_button->set_theme_type_variation("RunBarButton");
 	play_button->set_toggle_mode(true);
@@ -645,6 +649,9 @@ EditorRunBar::EditorRunBar() {
 	pause_button->set_shortcut(ED_GET_SHORTCUT("editor/pause_running_project"));
 
 	stop_button = memnew(Button);
+	for (const char *color : { "icon_normal_color", "icon_hover_color" }) {
+		stop_button->add_theme_color_override(color, Color(0.3, 0.64, 1.0));
+	}
 	main_hbox->add_child(stop_button);
 	stop_button->set_theme_type_variation("RunBarButton");
 	stop_button->set_focus_mode(Control::FOCUS_ACCESSIBILITY);
@@ -655,6 +662,8 @@ EditorRunBar::EditorRunBar() {
 	ED_SHORTCUT("editor/stop_running_project", TTRC("Stop Running Project"), Key::F8);
 	ED_SHORTCUT_OVERRIDE("editor/stop_running_project", "macos", KeyModifierMask::META | Key::PERIOD);
 	stop_button->set_shortcut(ED_GET_SHORTCUT("editor/stop_running_project"));
+
+	main_hbox->add_child(memnew(EditorPlayModeButton));
 
 	run_native = memnew(EditorRunNative);
 	main_hbox->add_child(run_native);

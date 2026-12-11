@@ -489,7 +489,9 @@ void EditorLog::_reset_message_counts() {
 
 EditorLog::EditorLog() {
 	set_name(TTRC("Output"));
-	set_icon_name("Output");
+	set_layout_key("Output");
+	set_title(TTRC("Output Log"));
+	set_icon_name("HEOutputLog");
 	set_dock_shortcut(ED_SHORTCUT_AND_COMMAND("bottom_panels/toggle_output_bottom_panel", TTRC("Toggle Output Dock"), KeyModifierMask::ALT | Key::O));
 	set_default_slot(EditorDock::DOCK_SLOT_BOTTOM);
 	set_available_layouts(EditorDock::DOCK_LAYOUT_HORIZONTAL | EditorDock::DOCK_LAYOUT_FLOATING);

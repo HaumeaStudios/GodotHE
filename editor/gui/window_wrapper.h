@@ -37,6 +37,8 @@
 class HBoxContainer;
 class Popup;
 class Window;
+class EditorWindowEdges;
+class EditorWindowTitle;
 
 class WindowWrapper : public MarginContainer {
 	GDCLASS(WindowWrapper, MarginContainer);
@@ -47,6 +49,9 @@ class WindowWrapper : public MarginContainer {
 	ObjectID window_id;
 
 	Panel *window_background = nullptr;
+	EditorWindowTitle *title_bar = nullptr;
+	EditorWindowEdges *edges = nullptr;
+	float _get_title_height() const;
 
 	Ref<Shortcut> enable_shortcut;
 

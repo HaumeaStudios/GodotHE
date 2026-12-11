@@ -502,6 +502,8 @@ public:
 	void move_control_to_right_panel(Control *p_control);
 
 	VSplitContainer *get_shader_split();
+	void toggle_grid();
+	bool is_grid_enabled() const { return grid_enabled; }
 
 	Node3D *get_single_selected_node() { return selected; }
 	bool is_current_selected_gizmo(const EditorNode3DGizmo *p_gizmo);

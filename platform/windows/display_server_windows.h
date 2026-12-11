@@ -550,6 +550,8 @@ class DisplayServerWindows : public DisplayServer {
 		HWND window_handle = nullptr;
 		HWND parent_window_handle = nullptr;
 		bool is_visible = false;
+		Rect2i cutout;
+		Size2i cutout_window_size;
 	};
 	HashMap<ProcessID, EmbeddedProcessData *> embedded_processes;
 
@@ -760,6 +762,8 @@ public:
 	virtual bool get_swap_cancel_ok() override;
 
 	virtual void enable_for_stealing_focus(ProcessID pid) override;
+	bool _is_animated_window(DisplayServerEnums::WindowID p_window) const;
+	virtual void embed_process_set_cutout(ProcessID p_pid, const Rect2i &p_rect, int p_radius) override;
 	virtual Error embed_process(DisplayServerEnums::WindowID p_window, ProcessID p_pid, const Rect2i &p_rect, bool p_visible, bool p_grab_focus) override;
 	virtual Error request_close_embedded_process(ProcessID p_pid) override;
 	virtual Error remove_embedded_process(ProcessID p_pid) override;

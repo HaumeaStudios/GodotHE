@@ -99,6 +99,7 @@ public:
 	static ProgressDialog *get_singleton() { return singleton; }
 	void add_task(const String &p_task, const String &p_label, int p_steps, bool p_can_cancel = false);
 	bool task_step(const String &p_task, const String &p_state, int p_step = -1, bool p_force_redraw = true);
+	bool has_tasks() const { return !tasks.is_empty(); }
 	void end_task(const String &p_task);
 
 	void add_host_window(ObjectID p_window);

@@ -56,6 +56,7 @@
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "editor/file_system/editor_paths.h"
+#include "editor/gui/editor_he_widgets.h"
 #include "editor/gui/code_editor.h"
 #include "editor/gui/editor_file_dialog.h"
 #include "editor/gui/editor_toaster.h"
@@ -531,6 +532,10 @@ void DocumentList::update_list() {
 	}
 
 	_update_item_list();
+
+	if (EditorSceneTabs::get_singleton()) {
+		EditorSceneTabs::get_singleton()->queue_update();
+	}
 }
 
 void DocumentList::_update_item_list() {
@@ -2259,7 +2264,7 @@ void DocumentEditorContainer::_close_builtin_scripts_from_scene(const String &p_
 void DocumentEditorContainer::_toggle_files_pressed(bool p_pressed) {
 	ERR_FAIL_NULL(list_split);
 	list_split->set_visible(p_pressed);
-	EditorSettings::get_singleton()->set_project_metadata("show_files_panel", config_section, list_split->is_visible());
+	EditorSettings::get_singleton()->set_project_metadata("he_show_files_panel", config_section, list_split->is_visible());
 }
 
 void DocumentEditorContainer::edited_scene_changed() {
@@ -2708,6 +2713,47 @@ Vector<Control *> DocumentEditorContainer::get_all_editors() const {
 		editors.push_back(tab_container->get_tab_control(i));
 	}
 	return editors;
+}
+
+String DocumentEditorContainer::get_document_title(Control *p_editor) const {
+	const int index = tab_container->get_tab_idx_from_control(p_editor);
+	return index >= 0 ? tab_container->get_tab_title(index) : String();
+}
+
+String DocumentEditorContainer::get_document_path(Control *p_editor) const {
+	ScriptEditorBase *seb = Object::cast_to<ScriptEditorBase>(p_editor);
+	return seb && seb->get_edited_resource().is_valid() ? seb->get_edited_resource()->get_path() : String();
+}
+
+Ref<Texture2D> DocumentEditorContainer::get_document_icon(Control *p_editor) const {
+	if (ScriptEditorBase *seb = Object::cast_to<ScriptEditorBase>(p_editor)) {
+		return seb->get_theme_icon();
+	}
+	return get_editor_theme_icon(SNAME("Help"));
+}
+
+void DocumentEditorContainer::activate_document(Control *p_editor) {
+	const int index = tab_container->get_tab_idx_from_control(p_editor);
+	if (index < 0) {
+		return;
+	}
+	_go_to_tab(index, true);
+	ensure_select_current();
+	focus_active_editor();
+}
+
+void DocumentEditorContainer::close_document(Control *p_editor) {
+	const int index = tab_container->get_tab_idx_from_control(p_editor);
+	if (index < 0) {
+		return;
+	}
+	_go_to_tab(index, true);
+	ScriptEditorBase *seb = Object::cast_to<ScriptEditorBase>(p_editor);
+	if (seb && seb->is_unsaved()) {
+		_ask_close_current_unsaved_tab(seb);
+	} else {
+		_close_current_tab(false);
+	}
 }
 
 void DocumentEditorContainer::focus_active_editor() {
@@ -4082,7 +4128,7 @@ DocumentEditorContainer::DocumentEditorContainer(bool p_is_main_editor, const St
 		es->save_project_metadata();
 	}
 #endif
-	bool initial_state = EditorSettings::get_singleton()->get_project_metadata("show_files_panel", config_section, true);
+	bool initial_state = EditorSettings::get_singleton()->get_project_metadata("he_show_files_panel", config_section, config_section != "ScriptEditor");
 	toggle_files_button->set_pressed_no_signal(initial_state);
 	_toggle_files_pressed(initial_state);
 
@@ -4186,6 +4232,9 @@ DocumentEditorContainer::DocumentEditorContainer(bool p_is_main_editor, const St
 	script_name_button_right_spacer->set_h_size_flags(Control::SIZE_EXPAND_FILL);
 	script_name_button_hbox->add_child(script_name_button_right_spacer);
 
+	if (config_section == "ScriptEditor") {
+		menu_hb->add_child(EditorHEButton::create(TTRC("Blueprint"), SNAME("VisualShader"), "Blueprints"));
+	}
 	site_search = memnew(Button);
 	site_search->set_theme_type_variation(SceneStringName(FlatButton));
 	site_search->set_accessibility_name(TTRC("Site Search"));

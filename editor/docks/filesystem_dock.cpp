@@ -601,8 +601,6 @@ void FileSystemDock::_notification(int p_what) {
 			thumbnail_size_setting = EDITOR_GET("docks/filesystem/thumbnail_size");
 			thumbnail_size_slider->set_value(thumbnail_size_setting);
 
-			set_file_list_display_mode(FileSystemDock::FILE_LIST_DISPLAY_LIST);
-
 			_update_display_mode();
 
 			if (EditorFileSystem::get_singleton()->is_scanning()) {
@@ -4344,7 +4342,7 @@ void FileSystemDock::save_layout_to_config(Ref<ConfigFile> &p_layout, const Stri
 	p_layout->set_value(p_section, "v_split_offset", get_v_split_offset());
 	p_layout->set_value(p_section, "display_mode", get_display_mode());
 	p_layout->set_value(p_section, "file_sort", (int)get_file_sort());
-	p_layout->set_value(p_section, "file_list_display_mode", get_file_list_display_mode());
+	p_layout->set_value(p_section, "he_file_list_display_mode", get_file_list_display_mode());
 	p_layout->set_value(p_section, "selected_paths", get_selected_paths());
 	p_layout->set_value(p_section, "uncollapsed_paths", searched_tokens.is_empty() ? get_uncollapsed_paths() : uncollapsed_paths_before_search);
 }
@@ -4370,8 +4368,8 @@ void FileSystemDock::load_layout_from_config(const Ref<ConfigFile> &p_layout, co
 		set_file_sort(dock_filesystem_file_sort);
 	}
 
-	if (p_layout->has_section_key(p_section, "file_list_display_mode")) {
-		FileListDisplayMode dock_filesystem_file_list_display_mode = FileListDisplayMode(int(p_layout->get_value(p_section, "file_list_display_mode")));
+	if (p_layout->has_section_key(p_section, "he_file_list_display_mode")) {
+		FileListDisplayMode dock_filesystem_file_list_display_mode = FileListDisplayMode(int(p_layout->get_value(p_section, "he_file_list_display_mode")));
 		set_file_list_display_mode(dock_filesystem_file_list_display_mode);
 	}
 
@@ -4536,9 +4534,11 @@ void FileSystemDock::_bind_methods() {
 FileSystemDock::FileSystemDock() {
 	singleton = this;
 	set_name(TTRC("FileSystem"));
-	set_icon_name("Folder");
-	set_dock_shortcut(ED_SHORTCUT_AND_COMMAND("docks/open_filesystem", TTRC("Open FileSystem Dock"), KeyModifierMask::ALT | Key::F));
-	set_default_slot(EditorDock::DOCK_SLOT_LEFT_BR);
+	set_layout_key("FileSystem");
+	set_title(TTRC("Content Drawer"));
+	set_icon_name("HEContentDrawer");
+	set_dock_shortcut(ED_SHORTCUT_AND_COMMAND("docks/open_filesystem", TTRC("Open FileSystem Dock"), KeyModifierMask::CTRL | Key::SPACE));
+	set_default_slot(EditorDock::DOCK_SLOT_BOTTOM);
 	set_available_layouts(DOCK_LAYOUT_ALL);
 
 	ProjectSettings::get_singleton()->add_hidden_prefix("file_customization/");

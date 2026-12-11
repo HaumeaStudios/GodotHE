@@ -30,6 +30,13 @@ if env_main.editor_build and not env_main["no_editor_splash"]:
         env.Run(main_builders.make_splash_editor),
     )
 
+if env_main.editor_build:
+    env_main.CommandNoCache(
+        "#main/splash_he.gen.h",
+        "#main/splash_he.png",
+        env.Run(main_builders.make_splash_he),
+    )
+
 env_main.CommandNoCache(
     "#main/app_icon.gen.h",
     "#main/app_icon.png",

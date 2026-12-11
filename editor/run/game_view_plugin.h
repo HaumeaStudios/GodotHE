@@ -318,6 +318,19 @@ protected:
 	void _notification(int p_what);
 
 public:
+	// Values of EmbedMode.
+	enum PlayMode {
+		PLAY_SEPARATE = EMBED_TYPE_DISABLED,
+		PLAY_FLOATING = EMBED_TYPE_FLOATING,
+		PLAY_IN_EDITOR = EMBED_TYPE_EDITOR,
+	};
+
+	PlayMode get_play_mode() const { return embed_on_play ? (make_floating_on_play ? PLAY_FLOATING : PLAY_IN_EDITOR) : PLAY_SEPARATE; }
+	void set_play_mode(PlayMode p_mode) { _game_embed_mode_pressed(p_mode); }
+
+	// Screen area of an editor panel which has to stay above the game embedded in the editor.
+	void set_game_cutout(const Rect2i &p_screen_rect, int p_radius);
+
 	_FORCE_INLINE_ static GameView *get_singleton() { return singleton; }
 	_FORCE_INLINE_ static EditorDock *get_dock() { return dock_singleton; }
 

@@ -33,6 +33,7 @@
 #include "core/object/callable_mp.h"
 #include "core/os/os.h"
 #include "editor/editor_node.h"
+#include "editor/gui/editor_splash.h"
 #include "editor/themes/editor_scale.h"
 #include "main/main.h"
 #include "scene/gui/panel_container.h"
@@ -165,6 +166,11 @@ void ProgressDialog::_update_ui() {
 }
 
 void ProgressDialog::_popup() {
+	// The editor splash reports progress while it is up.
+	if (EditorSplash::is_active()) {
+		return;
+	}
+
 	// Activate processing of all inputs in EditorNode, and the EditorNode::input method
 	// will discard every key input.
 	EditorNode::get_singleton()->set_process_input(true);
@@ -260,6 +266,7 @@ bool ProgressDialog::task_step(const String &p_task, const String &p_state, int 
 	}
 
 	t.state->set_text(p_state);
+	EditorSplash::set_status(vformat("%s (%d%%)", p_state, int(t.progress->get_as_ratio() * 100)));
 	t.last_progress_tick = OS::get_singleton()->get_ticks_usec();
 	_update_ui();
 

@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "editor/scene/editor_document_tabs.h"
 #include "scene/gui/margin_container.h"
 
 class Button;
@@ -73,6 +74,23 @@ private:
 
 	int last_hovered_tab = -1;
 
+	EditorDocumentTabs *document_tabs = nullptr;
+	Vector<EditorDocumentTabs::Document> documents;
+	PopupMenu *document_context_menu = nullptr;
+	int context_document = -1;
+	int built_scene_count = -1;
+	bool selected_is_document = false;
+	bool update_queued = false;
+
+	bool _is_document_tab(int p_tab) const;
+	void _scene_tab_selected(int p_tab);
+	void _scene_tab_clicked(int p_tab);
+	void _scene_list_selected(int p_tab);
+	void _show_scene_screen();
+	void _document_menu_option(int p_option);
+	void _update_document_tabs(int p_scene_count);
+	void _queued_update();
+
 	void _scene_tab_changed(int p_tab);
 	void _scene_tab_script_edited(int p_tab);
 	void _scene_tab_closed(int p_tab);
@@ -112,6 +130,9 @@ public:
 	int get_option_tab() const;
 
 	void update_scene_tabs();
+	void queue_update();
+	void add_resource_document(const Ref<Resource> &p_resource);
 
 	EditorSceneTabs();
+	~EditorSceneTabs();
 };

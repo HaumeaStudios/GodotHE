@@ -34,17 +34,25 @@
 #include "core/io/resource_loader.h"
 #include "core/object/callable_mp.h"
 #include "core/os/os.h"
+#include "editor/docks/editor_dock_manager.h"
+#include "editor/docks/editor_main_area.h"
+#include "editor/docks/filesystem_dock.h"
 #include "editor/docks/inspector_dock.h"
 #include "editor/editor_main_screen.h"
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "editor/editor_undo_redo_manager.h"
 #include "editor/inspector/editor_context_menu_plugin.h"
+#include "editor/inspector/editor_inspector.h"
 #include "editor/inspector/editor_resource_preview.h"
 #include "editor/run/editor_run_bar.h"
 #include "editor/run/game_view_plugin.h"
+#include "editor/scene/canvas_item_editor_plugin.h"
+#include "editor/scene/3d/node_3d_editor_plugin.h"
+#include "editor/script/script_editor_plugin.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
+#include "scene/3d/node_3d.h"
 #include "scene/gui/box_container.h"
 #include "scene/gui/button.h"
 #include "scene/gui/menu_button.h"
@@ -53,9 +61,25 @@
 #include "scene/gui/popup_menu.h"
 #include "scene/gui/tab_bar.h"
 #include "scene/gui/texture_rect.h"
+#include "servers/display/display_server.h"
+
+enum {
+	DOCUMENT_CLOSE,
+	DOCUMENT_SHOW_IN_FILESYSTEM,
+	DOCUMENT_COPY_PATH,
+};
 
 void EditorSceneTabs::_notification(int p_what) {
 	switch (p_what) {
+		case NOTIFICATION_READY: {
+			FileSystemDock::get_singleton()->connect("files_moved", callable_mp(document_tabs, &EditorDocumentTabs::move_resource));
+			FileSystemDock::get_singleton()->connect("files_moved", callable_mp(this, &EditorSceneTabs::queue_update).unbind(2));
+			FileSystemDock::get_singleton()->connect("file_removed", callable_mp(this, &EditorSceneTabs::queue_update).unbind(1));
+			FileSystemDock::get_singleton()->connect("folder_removed", callable_mp(this, &EditorSceneTabs::queue_update).unbind(1));
+			InspectorDock::get_inspector_singleton()->connect("edited_object_changed", callable_mp(this, &EditorSceneTabs::queue_update));
+			queue_update();
+		} break;
+
 		case NOTIFICATION_THEME_CHANGED: {
 			tabbar_panel->add_theme_style_override(SceneStringName(panel), get_theme_stylebox(SNAME("tabbar_background"), SNAME("TabContainer")));
 			scene_tabs->add_theme_constant_override("icon_max_width", get_theme_constant(SNAME("class_icon_size"), EditorStringName(Editor)));
@@ -73,7 +97,7 @@ void EditorSceneTabs::_notification(int p_what) {
 			if (EditorSettings::get_singleton()->check_changed_settings_in_group("interface/scene_tabs")) {
 				scene_tabs->set_tab_close_display_policy((TabBar::CloseButtonDisplayPolicy)EDITOR_GET("interface/scene_tabs/display_close_button").operator int());
 				scene_tabs->set_max_tab_width(int(EDITOR_GET("interface/scene_tabs/maximum_width")) * EDSCALE);
-				_scene_tabs_resized();
+				update_scene_tabs();
 			}
 		} break;
 
@@ -87,7 +111,48 @@ void EditorSceneTabs::_notification(int p_what) {
 void EditorSceneTabs::_scene_tab_changed(int p_tab) {
 	tab_preview_panel->hide();
 
+	if (_is_document_tab(p_tab)) {
+		document_tabs->activate(documents[p_tab - built_scene_count]);
+		queue_update();
+		return;
+	}
+
 	emit_signal("tab_changed", p_tab);
+}
+
+bool EditorSceneTabs::_is_document_tab(int p_tab) const {
+	return built_scene_count >= 0 && p_tab >= built_scene_count && p_tab - built_scene_count < documents.size();
+}
+
+void EditorSceneTabs::_scene_tab_selected(int p_tab) {
+	selected_is_document = _is_document_tab(p_tab);
+}
+
+void EditorSceneTabs::_scene_tab_clicked(int p_tab) {
+	if (_is_document_tab(p_tab)) {
+		document_tabs->activate(documents[p_tab - built_scene_count]);
+	} else {
+		document_tabs->clear_active_resource();
+		_show_scene_screen();
+	}
+	queue_update();
+}
+
+void EditorSceneTabs::_scene_list_selected(int p_tab) {
+	set_current_tab(p_tab);
+	_scene_tab_clicked(p_tab);
+}
+
+void EditorSceneTabs::_show_scene_screen() {
+	Control *screen = EditorNode::get_singleton()->get_editor_main_screen()->get_current_tab_control();
+	if (screen == CanvasItemEditor::get_singleton() || screen == Node3DEditor::get_singleton()) {
+		return;
+	}
+	if (Object::cast_to<Node3D>(EditorNode::get_singleton()->get_edited_scene())) {
+		EditorDockManager::get_singleton()->force_focus_dock(Node3DEditor::get_singleton());
+	} else {
+		EditorDockManager::get_singleton()->force_focus_dock(CanvasItemEditor::get_singleton());
+	}
 }
 
 void EditorSceneTabs::_scene_tab_script_edited(int p_tab) {
@@ -98,6 +163,11 @@ void EditorSceneTabs::_scene_tab_script_edited(int p_tab) {
 }
 
 void EditorSceneTabs::_scene_tab_closed(int p_tab) {
+	if (_is_document_tab(p_tab)) {
+		document_tabs->close(documents[p_tab - built_scene_count]);
+		queue_update();
+		return;
+	}
 	emit_signal("tab_closed", p_tab);
 }
 
@@ -115,7 +185,7 @@ void EditorSceneTabs::_scene_tab_hovered(int p_tab) {
 
 	int current_tab = scene_tabs->get_current_tab();
 
-	if (p_tab == current_tab || p_tab < 0) {
+	if (p_tab == current_tab || p_tab < 0 || _is_document_tab(p_tab)) {
 		tab_preview_panel->hide();
 	} else {
 		String path = EditorNode::get_editor_data().get_scene_path(p_tab);
@@ -145,6 +215,20 @@ void EditorSceneTabs::_scene_tab_input(const Ref<InputEvent> &p_input) {
 			}
 		} else if (mb->get_button_index() == MouseButton::RIGHT && mb->is_pressed()) {
 			// Context menu.
+			if (_is_document_tab(tab_idx)) {
+				context_document = tab_idx - built_scene_count;
+				const bool has_file = !documents[context_document].path.is_empty() && !documents[context_document].path.contains("::");
+				document_context_menu->clear();
+				document_context_menu->add_item(TTRC("Close Tab"), DOCUMENT_CLOSE);
+				document_context_menu->add_item(TTRC("Show in FileSystem"), DOCUMENT_SHOW_IN_FILESYSTEM);
+				document_context_menu->set_item_disabled(-1, !has_file);
+				document_context_menu->add_item(TTRC("Copy Path"), DOCUMENT_COPY_PATH);
+				document_context_menu->set_item_disabled(-1, !has_file);
+				document_context_menu->set_position(scene_tabs->get_screen_position() + mb->get_position());
+				document_context_menu->reset_size();
+				document_context_menu->popup();
+				return;
+			}
 			_update_context_menu(tab_idx);
 
 			scene_tabs_context_menu->set_position(scene_tabs->get_screen_position() + mb->get_position());
@@ -166,8 +250,30 @@ void EditorSceneTabs::unhandled_key_input(const Ref<InputEvent> &p_event) {
 }
 
 void EditorSceneTabs::_reposition_active_tab(int p_to_index) {
-	EditorNode::get_editor_data().move_edited_scene_to_index(p_to_index);
+	if (!selected_is_document) {
+		EditorNode::get_editor_data().move_edited_scene_to_index(MIN(p_to_index, EditorNode::get_editor_data().get_edited_scene_count() - 1));
+	}
+	built_scene_count = -1;
 	update_scene_tabs();
+}
+
+void EditorSceneTabs::_document_menu_option(int p_option) {
+	if (context_document < 0 || context_document >= documents.size()) {
+		return;
+	}
+	const EditorDocumentTabs::Document document = documents[context_document];
+	switch (p_option) {
+		case DOCUMENT_CLOSE: {
+			document_tabs->close(document);
+			queue_update();
+		} break;
+		case DOCUMENT_SHOW_IN_FILESYSTEM: {
+			FileSystemDock::get_singleton()->navigate_to_path(document.path);
+		} break;
+		case DOCUMENT_COPY_PATH: {
+			DisplayServer::get_singleton()->clipboard_set(document.path);
+		} break;
+	}
 }
 
 void EditorSceneTabs::_update_context_menu(int p_index) {
@@ -247,7 +353,8 @@ void EditorSceneTabs::_update_context_menu(int p_index) {
 }
 
 int EditorSceneTabs::get_option_tab() const {
-	return last_hovered_tab >= 0 ? last_hovered_tab : scene_tabs->get_current_tab();
+	const bool is_scene = last_hovered_tab >= 0 && last_hovered_tab < EditorNode::get_editor_data().get_edited_scene_count();
+	return is_scene ? last_hovered_tab : get_current_tab();
 }
 
 void EditorSceneTabs::_custom_menu_option(int p_option) {
@@ -270,11 +377,15 @@ void EditorSceneTabs::update_scene_tabs() {
 	static bool menu_initialized = false;
 	tab_preview_panel->hide();
 
-	if (menu_initialized && scene_tabs->get_tab_count() == EditorNode::get_editor_data().get_edited_scene_count()) {
+	const int scene_count = EditorNode::get_editor_data().get_edited_scene_count();
+	documents = document_tabs->collect();
+
+	if (menu_initialized && built_scene_count == scene_count && scene_tabs->get_tab_count() == scene_count + documents.size()) {
 		_update_tab_titles();
 		return;
 	}
 	menu_initialized = true;
+	built_scene_count = scene_count;
 
 	if (NativeMenu::get_singleton()->has_feature(NativeMenu::FEATURE_GLOBAL_MENU)) {
 		RID dock_rid = NativeMenu::get_singleton()->get_system_menu(NativeMenu::DOCK_MENU_ID);
@@ -282,7 +393,7 @@ void EditorSceneTabs::update_scene_tabs() {
 	}
 
 	scene_tabs->set_block_signals(true);
-	scene_tabs->set_tab_count(EditorNode::get_editor_data().get_edited_scene_count());
+	scene_tabs->set_tab_count(scene_count + documents.size());
 	scene_tabs->set_block_signals(false);
 
 	if (NativeMenu::get_singleton()->has_feature(NativeMenu::FEATURE_GLOBAL_MENU)) {
@@ -321,7 +432,9 @@ void EditorSceneTabs::_update_tab_titles() {
 		scene_tabs->set_tab_icon(i, icon);
 
 		bool unsaved = EditorUndoRedoManager::get_singleton()->is_history_unsaved(EditorNode::get_editor_data().get_scene_history_id(i));
-		scene_tabs->set_tab_title(i, disambiguated_scene_names[i] + (unsaved ? "(*)" : ""));
+		const Node *root = EditorNode::get_editor_data().get_edited_scene_root(i);
+		const String file = root ? root->get_scene_file_path().get_file() : String();
+		scene_tabs->set_tab_title(i, (file.is_empty() || disambiguated_scene_names[i].ends_with(file) ? disambiguated_scene_names[i] : disambiguated_scene_names[i] + "." + file.get_extension()) + (unsaved ? "(*)" : ""));
 
 		if (!main_scene_path.is_empty() && main_scene_path == EditorNode::get_editor_data().get_scene_path(i)) {
 			scene_tabs->set_font_color_override(i, TabBar::DRAW_DISABLED, get_theme_color(SNAME("accent_color"), EditorStringName(Editor)) * Color(1, 1, 1, 0.7));
@@ -349,14 +462,61 @@ void EditorSceneTabs::_update_tab_titles() {
 		}
 	}
 
-	int current_tab = EditorNode::get_editor_data().get_edited_scene();
-	if (scene_tabs->get_tab_count() > 0 && scene_tabs->get_current_tab() != current_tab) {
+	const int scene_count = EditorNode::get_editor_data().get_edited_scene_count();
+	_update_document_tabs(scene_count);
+
+	const int current_document = document_tabs->find_current(documents);
+	int current_tab = current_document >= 0 ? scene_count + current_document : EditorNode::get_editor_data().get_edited_scene();
+	if (scene_tabs->get_tab_count() > 0 && current_tab >= 0 && scene_tabs->get_current_tab() != current_tab) {
 		scene_tabs->set_block_signals(true);
 		scene_tabs->set_current_tab(current_tab);
 		scene_tabs->set_block_signals(false);
 	}
 
 	_scene_tabs_resized();
+}
+
+void EditorSceneTabs::_update_document_tabs(int p_scene_count) {
+	for (int i = 0; i < documents.size(); i++) {
+		const int tab = p_scene_count + i;
+		if (tab >= scene_tabs->get_tab_count()) {
+			break;
+		}
+		scene_tabs->set_tab_title(tab, documents[i].title);
+		scene_tabs->set_tab_tooltip(tab, documents[i].tooltip);
+		scene_tabs->set_tab_icon(tab, documents[i].icon);
+		scene_tabs->set_tab_button_icon(tab, nullptr);
+		scene_tabs->set_font_color_override(tab, TabBar::DRAW_DISABLED, get_theme_color(SNAME("font_disabled_color"), SNAME("TabBar")));
+		scene_tabs->set_font_color_override(tab, TabBar::DRAW_NORMAL, get_theme_color(SNAME("font_unselected_color"), SNAME("TabBar")));
+		scene_tabs->set_font_color_override(tab, TabBar::DRAW_HOVER, get_theme_color(SNAME("font_hovered_color"), SNAME("TabBar")));
+		scene_tabs->set_font_color_override(tab, TabBar::DRAW_PRESSED, get_theme_color(SNAME("font_selected_color"), SNAME("TabBar")));
+	}
+}
+
+void EditorSceneTabs::queue_update() {
+	if (update_queued || !is_inside_tree()) {
+		return;
+	}
+	update_queued = true;
+	callable_mp(this, &EditorSceneTabs::_queued_update).call_deferred();
+}
+
+void EditorSceneTabs::_queued_update() {
+	update_queued = false;
+	if (!EditorNode::get_singleton()->is_exiting()) {
+		update_scene_tabs();
+	}
+}
+
+void EditorSceneTabs::add_resource_document(const Ref<Resource> &p_resource) {
+	const String extension = p_resource.is_valid() ? p_resource->get_path().get_extension() : String();
+	if ((extension == "tres" || extension == "res") && EditorMainArea::is_script_editor_fullscreen() && !Object::cast_to<Script>(p_resource.ptr())) {
+		// The inspector is hidden while the script editor is fullscreen.
+		_show_scene_screen();
+	}
+	if (document_tabs->add_resource(p_resource)) {
+		queue_update();
+	}
 }
 
 void EditorSceneTabs::_scene_tabs_resized() {
@@ -461,7 +621,7 @@ void EditorSceneTabs::set_current_tab(int p_tab) {
 }
 
 int EditorSceneTabs::get_current_tab() const {
-	return scene_tabs->get_current_tab();
+	return EditorNode::get_editor_data().get_edited_scene();
 }
 
 void EditorSceneTabs::_project_settings_changed() {
@@ -481,10 +641,14 @@ EditorSceneTabs::EditorSceneTabs() {
 	set_process_shortcut_input(true);
 	set_process_unhandled_key_input(true);
 
+	document_tabs = memnew(EditorDocumentTabs);
+
 	tabbar_panel = memnew(PanelContainer);
 	add_child(tabbar_panel);
 	tabbar_container = memnew(HBoxContainer);
 	tabbar_panel->add_child(tabbar_container);
+	// Empty spots of the tab row move the window.
+	tabbar_panel->set_mouse_filter(MOUSE_FILTER_PASS);
 
 	scene_tabs = memnew(TabBar);
 	scene_tabs->add_tab("unsaved");
@@ -493,9 +657,12 @@ EditorSceneTabs::EditorSceneTabs() {
 	scene_tabs->set_drag_to_rearrange_enabled(true);
 	scene_tabs->set_auto_translate_mode(AUTO_TRANSLATE_MODE_DISABLED);
 	scene_tabs->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	scene_tabs->set_mouse_filter(MOUSE_FILTER_PASS);
 	tabbar_container->add_child(scene_tabs);
 
 	scene_tabs->connect("tab_changed", callable_mp(this, &EditorSceneTabs::_scene_tab_changed));
+	scene_tabs->connect("tab_selected", callable_mp(this, &EditorSceneTabs::_scene_tab_selected));
+	scene_tabs->connect("tab_clicked", callable_mp(this, &EditorSceneTabs::_scene_tab_clicked));
 	scene_tabs->connect("tab_button_pressed", callable_mp(this, &EditorSceneTabs::_scene_tab_script_edited));
 	scene_tabs->connect("tab_close_pressed", callable_mp(this, &EditorSceneTabs::_scene_tab_closed));
 	scene_tabs->connect("tab_hovered", callable_mp(this, &EditorSceneTabs::_scene_tab_hovered));
@@ -508,6 +675,10 @@ EditorSceneTabs::EditorSceneTabs() {
 	tabbar_container->add_child(scene_tabs_context_menu);
 	scene_tabs_context_menu->connect(SceneStringName(id_pressed), callable_mp(EditorNode::get_singleton(), &EditorNode::trigger_menu_option).bind(false));
 	scene_tabs_context_menu->connect(SceneStringName(id_pressed), callable_mp(this, &EditorSceneTabs::_custom_menu_option));
+
+	document_context_menu = memnew(PopupMenu);
+	tabbar_container->add_child(document_context_menu);
+	document_context_menu->connect(SceneStringName(id_pressed), callable_mp(this, &EditorSceneTabs::_document_menu_option));
 
 	scene_tab_add = memnew(Button);
 	scene_tab_add->set_flat(true);
@@ -529,7 +700,7 @@ EditorSceneTabs::EditorSceneTabs() {
 	scene_list->get_popup()->set_search_bar_enabled(true);
 	scene_list->get_popup()->set_search_bar_min_item_count(10);
 	scene_list->get_popup()->connect("about_to_popup", callable_mp(this, &EditorSceneTabs::_update_scene_list));
-	scene_list->get_popup()->connect(SceneStringName(id_pressed), callable_mp(this, &EditorSceneTabs::set_current_tab));
+	scene_list->get_popup()->connect(SceneStringName(id_pressed), callable_mp(this, &EditorSceneTabs::_scene_list_selected));
 	tabbar_container->add_child(scene_list);
 
 	// On-hover tab preview.
@@ -551,4 +722,8 @@ EditorSceneTabs::EditorSceneTabs() {
 	tab_preview_panel->add_child(tab_preview);
 
 	ProjectSettings::get_singleton()->connect("settings_changed", callable_mp(this, &EditorSceneTabs::_project_settings_changed));
+}
+
+EditorSceneTabs::~EditorSceneTabs() {
+	memdelete(document_tabs);
 }

@@ -126,11 +126,13 @@
 #include "editor/editor_node.h"
 #include "editor/file_system/editor_file_system.h"
 #include "editor/file_system/editor_paths.h"
+#include "editor/gui/editor_splash.h"
 #include "editor/gui/progress_dialog.h"
 #include "editor/project_manager/project_manager.h"
 #include "editor/register_editor_types.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/translations/editor_translation.h"
+#include "main/splash_he.gen.h"
 
 #if defined(TOOLS_ENABLED) && !defined(NO_EDITOR_SPLASH)
 #include "main/splash_editor.gen.h"
@@ -256,6 +258,8 @@ static bool init_custom_scale_found = false;
 static float init_custom_scale = 1.0;
 static bool init_expand_to_title = false;
 static bool init_expand_to_title_found = false;
+static bool init_custom_window_frame = true;
+static bool init_custom_window_frame_found = false;
 #endif
 static bool use_custom_res = true;
 static bool force_res = false;
@@ -3126,6 +3130,23 @@ Error _parse_resource_dummy(void *p_data, VariantParser::Stream *p_stream, Ref<R
 	return OK;
 }
 
+#ifdef TOOLS_ENABLED
+static void show_editor_splash() {
+	// A project can use its own artwork without touching project.godot.
+	Ref<Image> art;
+	const String custom_path = ProjectSettings::get_singleton()->globalize_path("res://.godot/he/splash.png");
+	if (FileAccess::exists(custom_path)) {
+		art = Image::load_from_file(custom_path);
+	}
+	if (art.is_null() || art->is_empty()) {
+		art = Ref<Image>(memnew(Image(splash_he_png, sizeof(splash_he_png))));
+	}
+	const Ref<Image> icon = memnew(Image(app_icon_png, sizeof(app_icon_png)));
+	const String version = String("Godot HE ") + GODOT_VERSION_NUMBER + "." + GODOT_VERSION_STATUS;
+	EditorSplash::show(art, icon, version, GLOBAL_GET("application/config/name"));
+}
+#endif
+
 Error Main::setup2(bool p_show_boot_logo) {
 	GodotProfileZone("setup2");
 	OS::get_singleton()->benchmark_begin_measure("Startup", "Main::Setup2");
@@ -3191,7 +3212,7 @@ Error Main::setup2(bool p_show_boot_logo) {
 						prefer_wayland_found = true;
 					}
 
-					while (!screen_found || !init_expand_to_title_found || !init_display_scale_found || !init_custom_scale_found || !prefer_wayland_found || !tablet_found || !ac_found) {
+					while (!screen_found || !init_expand_to_title_found || !init_custom_window_frame_found || !init_display_scale_found || !init_custom_scale_found || !prefer_wayland_found || !tablet_found || !ac_found) {
 						assign = Variant();
 						next_tag.fields.clear();
 						next_tag.name = String();
@@ -3216,6 +3237,9 @@ Error Main::setup2(bool p_show_boot_logo) {
 							} else if (!init_expand_to_title_found && assign == "interface/editor/appearance/expand_to_title") {
 								init_expand_to_title = value;
 								init_expand_to_title_found = true;
+							} else if (!init_custom_window_frame_found && assign == "interface/editor/appearance/custom_window_frame") {
+								init_custom_window_frame = value;
+								init_custom_window_frame_found = true;
 							} else if (!init_display_scale_found && assign == "interface/editor/appearance/display_scale") {
 								init_display_scale = value;
 								init_display_scale_found = true;
@@ -3398,6 +3422,12 @@ Error Main::setup2(bool p_show_boot_logo) {
 			window_flags |= DisplayServerEnums::WINDOW_FLAG_EXTEND_TO_TITLE_BIT;
 		}
 #endif
+#if defined(TOOLS_ENABLED) && defined(WINDOWS_ENABLED)
+		// Create the window borderless, so the native decorations never show up.
+		if ((project_manager || editor) && init_custom_window_frame) {
+			window_flags |= DisplayServerEnums::WINDOW_FLAG_BORDERLESS_BIT;
+		}
+#endif
 
 		if (!accessibility_mode_set) {
 #ifdef TOOLS_ENABLED
@@ -3411,6 +3441,11 @@ Error Main::setup2(bool p_show_boot_logo) {
 			}
 		}
 		accessibility_server->set_mode(accessibility_mode);
+
+#ifdef TOOLS_ENABLED
+		// The editor splash covers the loading time.
+		DisplayServer::cloak_main_window = editor && !cmdline_tool;
+#endif
 
 		Error err;
 		String rendering_driver = OS::get_singleton()->get_current_rendering_driver_name();
@@ -3684,6 +3719,12 @@ Error Main::setup2(bool p_show_boot_logo) {
 
 		Color clear = GLOBAL_DEF_BASIC("rendering/environment/defaults/default_clear_color", Color(0.3, 0.3, 0.3));
 		RenderingServer::get_singleton()->set_default_clear_color(clear);
+
+#ifdef TOOLS_ENABLED
+		if (editor && !cmdline_tool && DisplayServer::get_singleton()->get_name() != "headless") {
+			show_editor_splash();
+		}
+#endif
 
 		if (p_show_boot_logo) {
 			setup_boot_logo();
@@ -5264,6 +5305,9 @@ void Main::force_redraw() {
  * The order matters as some of those steps are linked with each other.
  */
 void Main::cleanup(bool p_force) {
+#ifdef TOOLS_ENABLED
+	EditorSplash::close();
+#endif
 	Thread::make_main_thread();
 
 	GodotProfileZone("cleanup");

@@ -39,6 +39,7 @@
 class AcceptDialog;
 class CheckBox;
 class EditorSelection;
+class HBoxContainer;
 class Gradient;
 class ImmediateMesh;
 class MenuButton;
@@ -250,6 +251,11 @@ private:
 
 	int index;
 	void _menu_option(int p_option);
+	void _add_viewport_pills(HBoxContainer *p_container);
+	void _toggle_lit();
+	void _update_viewport_pills();
+	Button *lit_pill = nullptr;
+	Button *grid_pill = nullptr;
 	Node3D *preview_node = nullptr;
 	bool update_preview_node = false;
 	Point2 preview_node_viewport_pos;

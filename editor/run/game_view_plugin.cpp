@@ -644,6 +644,15 @@ void GameView::_play_pressed() {
 	InspectorDock::get_inspector_singleton()->connect(SNAME("edited_object_changed"), callable_mp(this, &GameView::_inspector_object_changed));
 }
 
+void GameView::set_game_cutout(const Rect2i &p_screen_rect, int p_radius) {
+	if (!embedded_process || !embedded_process->is_embedding_completed()) {
+		return;
+	}
+	// A floating game window does not share the screen with the editor panels.
+	const Rect2i rect = window_wrapper->get_window_enabled() ? Rect2i() : p_screen_rect;
+	DisplayServer::get_singleton()->embed_process_set_cutout(embedded_process->get_embedded_pid(), rect, p_radius);
+}
+
 void GameView::_stop_pressed() {
 	if (!is_feature_enabled && !was_feature_disabled_mid_play) {
 		return;

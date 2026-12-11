@@ -41,16 +41,29 @@
 #include "editor/scene/editor_scene_tabs.h"
 #include "editor/settings/editor_command_palette.h"
 #include "editor/settings/editor_settings.h"
+#include "editor/run/game_view_plugin.h"
 #include "editor/themes/editor_scale.h"
+#include "scene/animation/tween.h"
+#include "scene/resources/style_box_flat.h"
 #include "scene/gui/box_container.h"
 #include "scene/gui/button.h"
 #include "scene/gui/separator.h"
 #include "scene/gui/split_container.h"
+#include "scene/gui/text_edit.h"
+#include "scene/main/window.h"
 
 void EditorBottomPanel::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_READY: {
 			set_accessibility_region(true);
+			EditorNode::get_center_split()->connect("sort_children", callable_mp(this, &EditorBottomPanel::_apply_drawer_layout));
+			connect("sort_children", callable_mp(this, &EditorBottomPanel::_apply_slide));
+			_get_tabs_control()->connect(SceneStringName(draw), callable_mp(this, &EditorBottomPanel::_draw_tabs_background));
+			set_process_internal(true);
+		} break;
+
+		case NOTIFICATION_INTERNAL_PROCESS: {
+			_update_game_cutout();
 		} break;
 
 		case NOTIFICATION_THEME_CHANGED: {
@@ -60,7 +73,193 @@ void EditorBottomPanel::_notification(int p_what) {
 	}
 }
 
+void EditorBottomPanel::_apply_drawer_layout() {
+	DockSplitContainer *center_split = EditorNode::get_center_split();
+	Control *top = EditorNode::get_top_split();
+	if (get_current_tab() == -1) {
+		collapsed_height = center_split->get_size().y - top->get_size().y;
+		return;
+	}
+	if (pinned || !top->is_visible()) {
+		return;
+	}
+	// Unpinned panels cover the editor instead of shrinking it.
+	const float tabs_height = collapsed_height > 0 ? collapsed_height : get_tab_bar()->get_combined_minimum_size().y;
+	top->set_size(Size2(top->get_size().x, center_split->get_size().y - tabs_height));
+	_apply_slide();
+}
+
+bool EditorBottomPanel::_is_floating() const {
+	return !pinned && get_current_tab() != -1 && EditorNode::get_top_split()->is_visible();
+}
+
+float EditorBottomPanel::_get_tabs_height() const {
+	return collapsed_height > 0 ? collapsed_height : get_tab_bar()->get_combined_minimum_size().y;
+}
+
+float EditorBottomPanel::_get_drawer_gap() const {
+	return 14 * EDSCALE;
+}
+
+bool EditorBottomPanel::has_point(const Point2 &p_point) const {
+	const Rect2 rect = Rect2(Point2(), get_size());
+	if (!_is_floating()) {
+		return rect.has_point(p_point);
+	}
+	// The gap around the floating drawer shows the editor below, and lets clicks through.
+	const float tabs_top = rect.size.y - _get_tabs_height();
+	const float gap = _get_drawer_gap();
+	return (p_point.y >= tabs_top && rect.has_point(p_point)) || Rect2(gap, 0, rect.size.x - gap * 2, tabs_top - gap).has_point(p_point);
+}
+
+void EditorBottomPanel::_apply_slide() {
+	Control *tabs = _get_tabs_control();
+	const DockSplitContainer *center_split = EditorNode::get_center_split();
+	const float offset = _is_floating() ? (1.0 - slide) * (get_size().y - _get_tabs_height()) : 0.0;
+	// The panel slides while its tab row stays in place, drawn above the sliding content.
+	set_position(Point2(get_position().x, center_split->get_size().y - get_size().y + offset));
+	tabs->set_position(Point2(tabs->get_position().x, get_size().y - tabs->get_size().y - offset));
+	tabs->set_z_index(offset > 0 ? 1 : 0);
+	tabs->queue_redraw();
+}
+
+Control *EditorBottomPanel::_get_tabs_control() const {
+	Control *tabs = get_tab_bar();
+	while (tabs->get_parent() != this) {
+		tabs = Object::cast_to<Control>(tabs->get_parent());
+	}
+	return tabs;
+}
+
+void EditorBottomPanel::_draw_tabs_background() {
+	// While the drawer slides, it disappears under the tab row instead of showing between its buttons.
+	if (!_is_floating() || slide >= 1.0) {
+		return;
+	}
+	Control *tabs = _get_tabs_control();
+	const Rect2 rect = Rect2(-tabs->get_position().x, 0, get_size().x, get_size().y);
+	tabs->draw_style_box(get_theme_stylebox(SNAME("Background"), EditorStringName(EditorStyles)), rect);
+}
+
+void EditorBottomPanel::_update_game_cutout() {
+	GameView *game_view = GameView::get_singleton();
+	if (!game_view || !is_inside_tree()) {
+		return;
+	}
+
+	Rect2 card;
+	if (_is_floating() && is_visible_in_tree()) {
+		const float gap = _get_drawer_gap();
+		const float tabs_top = _get_tabs_control()->get_global_position().y;
+		card = Rect2(get_global_position() + Point2(gap, 0), Size2(get_size().x - gap * 2, get_size().y - _get_tabs_height() - gap));
+		card.size.y = MAX(0, MIN(card.get_end().y, tabs_top) - card.position.y);
+		card.position += get_window()->get_position();
+	}
+	game_view->set_game_cutout(card, 8 * EDSCALE);
+}
+
+void EditorBottomPanel::_set_slide(float p_slide) {
+	slide = p_slide;
+	_apply_slide();
+}
+
+void EditorBottomPanel::_animate(float p_to) {
+	if (slide_tween.is_valid()) {
+		slide_tween->kill();
+	}
+	slide_tween = create_tween();
+	slide_tween->tween_method(callable_mp(this, &EditorBottomPanel::_set_slide), slide, p_to, 0.18)->set_trans(Tween::TRANS_CUBIC)->set_ease(Tween::EASE_OUT);
+	if (closing) {
+		slide_tween->tween_callback(callable_mp(this, &EditorBottomPanel::_finish_closing));
+	}
+}
+
+void EditorBottomPanel::_finish_closing() {
+	if (!closing) {
+		return;
+	}
+	if (slide_tween.is_valid()) {
+		slide_tween->kill();
+	}
+	closing = false;
+	restoring = true;
+	set_current_tab(-1);
+	restoring = false;
+	slide = 1.0;
+	open_tab = -1;
+	_update_center_split_offset();
+	_repaint();
+}
+
+bool EditorBottomPanel::_closes_on_outside_click(const EditorDock *p_dock) const {
+	// Contextual editors such as Animation or TileMap are used together with the rest of the editor.
+	const String key = p_dock->get_effective_layout_key();
+	return key == "FileSystem" || key == "Output" || key == "Cmd" || key == "Source Control" || key == "Tests" || key == "MCP";
+}
+
+bool EditorBottomPanel::_handle_drawer_shortcut(const Ref<InputEvent> &p_event) {
+	Ref<InputEventKey> key = p_event;
+	if (key.is_null() || !key->is_pressed() || key->is_echo() || Object::cast_to<TextEdit>(get_viewport()->gui_get_focus_owner())) {
+		return false;
+	}
+	for (int i = 0; i < get_tab_count(); i++) {
+		EditorDock *dock = get_dock(i);
+		if (dock->get_effective_layout_key() != "FileSystem" || dock->get_dock_shortcut().is_null() || !dock->get_dock_shortcut()->matches_event(p_event)) {
+			continue;
+		}
+		set_current_tab(get_current_tab() == i ? -1 : i);
+		return true;
+	}
+	return false;
+}
+
+void EditorBottomPanel::input(const Ref<InputEvent> &p_event) {
+	if (_handle_drawer_shortcut(p_event)) {
+		get_viewport()->set_input_as_handled();
+		return;
+	}
+
+	Ref<InputEventMouseButton> mb = p_event;
+	if (mb.is_null() || !mb->is_pressed() || pinned || get_current_tab() == -1 || !get_window()->get_embedded_subwindows().is_empty()) {
+		return;
+	}
+	if (mb->get_button_index() != MouseButton::LEFT && mb->get_button_index() != MouseButton::RIGHT) {
+		return;
+	}
+	// The margin keeps the resize handle above the panel usable.
+	const Point2 local = mb->get_position() - get_global_position();
+	if (!has_point(local) && !has_point(local + Point2(0, 8 * EDSCALE)) && _closes_on_outside_click(get_dock(get_current_tab()))) {
+		hide_bottom_panel();
+	}
+}
+
 void EditorBottomPanel::_on_tab_changed(int p_idx) {
+	if (restoring) {
+		return;
+	}
+	if (closing) {
+		if (p_idx == -1) {
+			_finish_closing();
+			return;
+		}
+		closing = false;
+		slide_tween->kill();
+		slide = 1.0;
+	} else if (p_idx == -1 && open_tab >= 0 && open_tab < get_tab_count() && !pinned && is_visible_in_tree() && EditorNode::get_top_split()->is_visible()) {
+		// Keep showing the panel while it slides out.
+		closing = true;
+		restoring = true;
+		set_current_tab(open_tab);
+		restoring = false;
+		_animate(0.0);
+		return;
+	}
+	const bool was_closed = open_tab == -1;
+	open_tab = p_idx;
+	if (was_closed && p_idx >= 0 && !pinned) {
+		slide = 0.0;
+		_animate(1.0);
+	}
 	_update_center_split_offset();
 	_repaint();
 	if (p_idx >= 0 && p_idx < get_tab_count()) {
@@ -73,7 +272,26 @@ void EditorBottomPanel::_theme_changed() {
 		// Hide panel when not showing anything.
 		remove_theme_style_override(SceneStringName(panel));
 	} else {
-		add_theme_style_override(SceneStringName(panel), get_theme_stylebox(SNAME("BottomPanel"), EditorStringName(EditorStyles)));
+		if (!_is_floating()) {
+			add_theme_style_override(SceneStringName(panel), get_theme_stylebox(SNAME("BottomPanel"), EditorStringName(EditorStyles)));
+			return;
+		}
+		if (drawer_style.is_null()) {
+			drawer_style.instantiate();
+		}
+		const float gap = _get_drawer_gap();
+		drawer_style->set_bg_color(get_theme_color(SNAME("base_color"), EditorStringName(Editor)));
+		drawer_style->set_border_color(get_theme_color(SNAME("contrast_color_1"), EditorStringName(Editor)).lerp(Color(1, 1, 1), 0.15));
+		drawer_style->set_border_width_all(Math::round(EDSCALE));
+		drawer_style->set_corner_radius_all(8 * EDSCALE);
+		drawer_style->set_shadow_color(Color(0, 0, 0, 0.5));
+		drawer_style->set_shadow_size(12 * EDSCALE);
+		for (const Side side : { SIDE_LEFT, SIDE_RIGHT, SIDE_BOTTOM }) {
+			drawer_style->set_expand_margin(side, -gap);
+			drawer_style->set_content_margin(side, gap + 6 * EDSCALE);
+		}
+		drawer_style->set_content_margin(SIDE_TOP, 6 * EDSCALE);
+		add_theme_style_override(SceneStringName(panel), drawer_style);
 	}
 }
 
@@ -132,7 +350,8 @@ void EditorBottomPanel::dock_focused(EditorDock *p_dock, bool p_was_visible) {
 }
 
 DockTabContainer::TabStyle EditorBottomPanel::get_tab_style() const {
-	return (TabStyle)EDITOR_GET("interface/editor/docks/bottom_dock_tab_style").operator int();
+	const TabStyle style = (TabStyle)EDITOR_GET("interface/editor/docks/bottom_dock_tab_style").operator int();
+	return style == TabStyle::ICON_ONLY ? style : TabStyle::TEXT_AND_ICON;
 }
 
 bool EditorBottomPanel::can_switch_dock() const {
@@ -172,11 +391,13 @@ void EditorBottomPanel::save_layout_to_config(Ref<ConfigFile> p_config_file, con
 		offsets[E.key] = E.value / EDSCALE;
 	}
 	p_config_file->set_value(p_section, "bottom_panel_offsets", offsets);
+	p_config_file->set_value(p_section, "bottom_panel_pinned", pinned);
 }
 
 void EditorBottomPanel::load_layout_from_config(Ref<ConfigFile> p_config_file, const String &p_section) {
 	const Dictionary offsets = p_config_file->get_value(p_section, "bottom_panel_offsets", Dictionary());
 	const LocalVector<Variant> offset_list = offsets.get_key_list();
+	pin_button->set_pressed(p_config_file->get_value(p_section, "bottom_panel_pinned", false));
 
 	for (const Variant &v : offset_list) {
 		dock_offsets[v] = (int)offsets[v] * EDSCALE;
@@ -204,7 +425,13 @@ void EditorBottomPanel::toggle_last_opened_bottom_panel() {
 }
 
 void EditorBottomPanel::_pin_button_toggled(bool p_pressed) {
-	lock_panel_switching = p_pressed;
+	pinned = p_pressed;
+	slide = 1.0;
+	_theme_changed();
+	DockSplitContainer *center_split = EditorNode::get_center_split();
+	center_split->notification(Container::NOTIFICATION_SORT_CHILDREN);
+	_apply_drawer_layout();
+	EditorNode::get_singleton()->save_editor_layout_delayed();
 }
 
 void EditorBottomPanel::set_expanded(bool p_expanded) {
@@ -289,6 +516,7 @@ EditorBottomPanel::EditorBottomPanel() :
 		DockTabContainer(EditorDock::DOCK_SLOT_BOTTOM) {
 	layout = EditorDock::DOCK_LAYOUT_HORIZONTAL;
 	grid_rect = Rect2i(2, 4, 4, 2);
+	set_process_input(true);
 
 	get_tab_bar()->connect("tab_changed", callable_mp(this, &EditorBottomPanel::_on_tab_changed));
 	set_tabs_position(TabPosition::POSITION_BOTTOM);
@@ -335,7 +563,7 @@ EditorBottomPanel::EditorBottomPanel() :
 	bottom_hbox->add_child(pin_button);
 	pin_button->set_theme_type_variation("BottomPanelButton");
 	pin_button->set_toggle_mode(true);
-	pin_button->set_tooltip_text(TTRC("Pin Bottom Panel Switching"));
+	pin_button->set_tooltip_text(TTRC("Dock Panel in Layout"));
 	pin_button->connect(SceneStringName(toggled), callable_mp(this, &EditorBottomPanel::_pin_button_toggled));
 
 	callable_mp(this, &EditorBottomPanel::_repaint).call_deferred();

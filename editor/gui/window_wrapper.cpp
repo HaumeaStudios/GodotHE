@@ -33,6 +33,7 @@
 #include "core/object/callable_mp.h"
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
+#include "editor/gui/editor_window_frame.h"
 #include "editor/gui/progress_dialog.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
@@ -46,8 +47,14 @@
 // WindowWrapper
 
 Rect2 WindowWrapper::_get_default_window_rect() const {
-	// Assume that the control rect is the desired one for the window.
-	return wrapped_control->get_screen_rect();
+	// Assume that the control size is the desired one for the window, centered so it is noticed.
+	const Rect2 control_rect = wrapped_control->get_screen_rect();
+	const Window *main_window = EditorNode::get_singleton()->get_gui_base()->get_window();
+	return Rect2(Vector2(main_window->get_position()) + (Vector2(main_window->get_size()) - control_rect.size) / 2, control_rect.size);
+}
+
+float WindowWrapper::_get_title_height() const {
+	return 34 * EDSCALE;
 }
 
 Node *WindowWrapper::_get_wrapped_control_parent() const {
@@ -79,6 +86,12 @@ void WindowWrapper::_set_window_enabled_with_rect(bool p_visible, const Rect2 p_
 
 		_set_window_rect(p_rect);
 		wrapped_control->set_anchors_and_offsets_preset(PRESET_FULL_RECT);
+		if (title_bar) {
+			if (!margins) {
+				wrapped_control->set_offset(SIDE_TOP, _get_title_height());
+			}
+			window->move_child(edges, -1);
+		}
 
 	} else if (!p_visible) {
 		// Remove control from window.
@@ -86,6 +99,9 @@ void WindowWrapper::_set_window_enabled_with_rect(bool p_visible, const Rect2 p_
 	}
 
 	window->set_visible(p_visible);
+	if (p_visible && title_bar) {
+		EditorWindowFrame::round_corners(window->get_window_id());
+	}
 	if (!p_visible && !override_close_request) {
 		emit_signal("window_close_requested");
 	}
@@ -283,6 +299,9 @@ void WindowWrapper::set_window_title(const String &p_title) {
 		return;
 	}
 	window->set_title(p_title);
+	if (title_bar) {
+		title_bar->set_title(p_title);
+	}
 }
 
 void WindowWrapper::set_margins_enabled(bool p_enabled) {
@@ -303,6 +322,10 @@ void WindowWrapper::set_margins_enabled(bool p_enabled) {
 
 		window->add_child(margins);
 		margins->set_anchors_and_offsets_preset(PRESET_FULL_RECT);
+		if (title_bar) {
+			margins->set_offset(SIDE_TOP, _get_title_height());
+			window->move_child(edges, -1);
+		}
 	}
 }
 
@@ -343,6 +366,10 @@ WindowWrapper::WindowWrapper() {
 	window->set_propagate_shortcuts_to_parent(true);
 	window->hide();
 
+	if (EditorWindowFrame::is_enabled()) {
+		window->set_flag(Window::FLAG_BORDERLESS, true);
+	}
+
 	window->connect("close_requested", callable_mp(this, &WindowWrapper::_window_close_request));
 	window->connect("size_changed", callable_mp(this, &WindowWrapper::_window_size_changed));
 	window->connect("files_dropped", callable_mp(EditorNode::get_singleton(), &EditorNode::_dropped_files));
@@ -350,6 +377,15 @@ WindowWrapper::WindowWrapper() {
 	window_background = memnew(Panel);
 	window_background->set_anchors_and_offsets_preset(PRESET_FULL_RECT);
 	window->add_child(window_background);
+
+	if (EditorWindowFrame::is_enabled()) {
+		title_bar = memnew(EditorWindowTitle);
+		title_bar->set_anchors_and_offsets_preset(PRESET_TOP_WIDE);
+		title_bar->set_offset(SIDE_BOTTOM, _get_title_height());
+		window->add_child(title_bar);
+		edges = memnew(EditorWindowEdges);
+		window->add_child(edges);
+	}
 
 	add_child(window);
 

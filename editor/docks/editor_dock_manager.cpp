@@ -309,6 +309,8 @@ void EditorDockManager::_open_dock_in_window(EditorDock *p_dock, bool p_show_win
 	dock_windows.push_back(wrapper);
 
 	if (p_show_window) {
+		const Window *main_window = EditorNode::get_singleton()->get_gui_base()->get_window();
+		dock_screen_pos = main_window->get_position() + (main_window->get_size() - dock_size) / 2;
 		wrapper->restore_window(Rect2i(dock_screen_pos, dock_size), EditorNode::get_singleton()->get_gui_base()->get_window()->get_current_screen());
 		_update_layout();
 		if (p_reset_size) {

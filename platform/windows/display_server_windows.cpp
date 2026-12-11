@@ -34,6 +34,7 @@
 #include "key_mapping_windows.h"
 #include "native_menu_windows.h"
 #include "os_windows.h"
+#include "window_fade_windows.h"
 #include "tts_windows.h"
 #include "wgl_detect_version.h"
 #include "winrt_utils.h"
@@ -2025,6 +2026,11 @@ bool DisplayServerWindows::_is_always_on_top_recursive(DisplayServerEnums::Windo
 	return false;
 }
 
+bool DisplayServerWindows::_is_animated_window(DisplayServerEnums::WindowID p_window) const {
+	const WindowData &wd = windows[p_window];
+	return animate_subwindows && p_window != DisplayServerEnums::MAIN_WINDOW_ID && wd.borderless && !wd.is_popup && !wd.no_focus && !wd.parent_hwnd;
+}
+
 void DisplayServerWindows::show_window(DisplayServerEnums::WindowID p_id) {
 	ERR_FAIL_COND(!windows.has(p_id));
 
@@ -2049,6 +2055,9 @@ void DisplayServerWindows::show_window(DisplayServerEnums::WindowID p_id) {
 		ShowWindow(wd.hWnd, SW_SHOWNA);
 		SetFocus(wd.hWnd); // Set keyboard focus.
 	} else {
+		if (_is_animated_window(p_id)) {
+			WindowFadeWindows::fade_in(wd.hWnd);
+		}
 		ShowWindow(wd.hWnd, SW_SHOW);
 		SetForegroundWindow(wd.hWnd); // Slightly higher priority.
 		SetFocus(wd.hWnd); // Set keyboard focus.
@@ -2067,6 +2076,10 @@ void DisplayServerWindows::delete_sub_window(DisplayServerEnums::WindowID p_wind
 	popup_close(p_window);
 
 	WindowData &wd = windows[p_window];
+
+	if (_is_animated_window(p_window)) {
+		WindowFadeWindows::fade_out_snapshot(wd.hWnd, windows[DisplayServerEnums::MAIN_WINDOW_ID].hWnd);
+	}
 
 	while (wd.transient_children.size()) {
 		DisplayServerEnums::WindowID wid = *wd.transient_children.begin();
@@ -2738,6 +2751,11 @@ void DisplayServerWindows::_update_window_style(DisplayServerEnums::WindowID p_w
 	DWORD style_ex = 0;
 
 	_get_window_style(p_window == DisplayServerEnums::MAIN_WINDOW_ID, wd.initialized, wd.fullscreen, wd.multiwindow_fs, wd.borderless, wd.resizable, wd.no_min_btn, wd.no_max_btn, wd.minimized, wd.maximized, wd.maximized_fs, wd.no_focus || wd.is_popup, wd.parent_hwnd, wd.no_redirection_bitmap, style, style_ex);
+
+	// The computed style of borderless windows lacks WS_VISIBLE, which would hide a window already on screen.
+	if (GetWindowLongPtr(wd.hWnd, GWL_STYLE) & WS_VISIBLE) {
+		style |= WS_VISIBLE;
+	}
 
 	SetWindowLongPtr(wd.hWnd, GWL_STYLE, style);
 	SetWindowLongPtr(wd.hWnd, GWL_EXSTYLE, style_ex);
@@ -3791,6 +3809,49 @@ Error DisplayServerWindows::embed_process(DisplayServerEnums::WindowID p_window,
 	}
 
 	return OK;
+}
+
+void DisplayServerWindows::embed_process_set_cutout(ProcessID p_pid, const Rect2i &p_rect, int p_radius) {
+	_THREAD_SAFE_METHOD_
+
+	if (!embedded_processes.has(p_pid)) {
+		return;
+	}
+	EmbeddedProcessData *ep = embedded_processes.get(p_pid);
+
+	RECT window_rect;
+	if (!GetWindowRect(ep->window_handle, &window_rect)) {
+		return;
+	}
+	const Size2i size = Size2i(window_rect.right - window_rect.left, window_rect.bottom - window_rect.top);
+
+	// Relative to the embedded window.
+	Rect2i cutout;
+	if (p_rect.has_area()) {
+		const Point2i position = p_rect.position + _get_screens_origin() - Point2i(window_rect.left, window_rect.top);
+		cutout = Rect2i(position, p_rect.size).intersection(Rect2i(Point2i(), size));
+		if (cutout.has_area()) {
+			cutout = Rect2i(position, p_rect.size);
+		} else {
+			cutout = Rect2i();
+		}
+	}
+	if (cutout == ep->cutout && (cutout == Rect2i() || size == ep->cutout_window_size)) {
+		return;
+	}
+	ep->cutout = cutout;
+	ep->cutout_window_size = size;
+
+	if (cutout == Rect2i()) {
+		SetWindowRgn(ep->window_handle, nullptr, TRUE);
+		return;
+	}
+	HRGN region = CreateRectRgn(0, 0, size.x, size.y);
+	HRGN hole = CreateRoundRectRgn(cutout.position.x, cutout.position.y, cutout.get_end().x + 1, cutout.get_end().y + 1, p_radius * 2, p_radius * 2);
+	CombineRgn(region, region, hole, RGN_DIFF);
+	DeleteObject(hole);
+	// The system owns the region from now on.
+	SetWindowRgn(ep->window_handle, region, TRUE);
 }
 
 Error DisplayServerWindows::request_close_embedded_process(ProcessID p_pid) {
@@ -7482,6 +7543,11 @@ Error DisplayServerWindows::_create_window(DisplayServerEnums::WindowID p_window
 			MessageBoxW(nullptr, L"Window Creation Error.", L"ERROR", MB_OK | MB_ICONEXCLAMATION);
 			windows.erase(id);
 			ERR_FAIL_V_MSG(ERR_CANT_CREATE, "Failed to create Windows OS window.");
+		}
+
+		if (cloak_main_window && p_window_id == DisplayServerEnums::MAIN_WINDOW_ID) {
+			BOOL cloaked = TRUE;
+			DwmSetWindowAttribute(wd.hWnd, DWMWA_CLOAK, &cloaked, sizeof(cloaked));
 		}
 
 		wd.parent_hwnd = p_parent_hwnd;

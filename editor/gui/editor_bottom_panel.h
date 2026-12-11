@@ -38,6 +38,8 @@ class ConfigFile;
 class EditorDock;
 class EditorToaster;
 class HBoxContainer;
+class StyleBoxFlat;
+class Tween;
 
 class ProgressIndicator : public TextureProgressBar {
 	GDCLASS(ProgressIndicator, TextureProgressBar);
@@ -63,6 +65,25 @@ class EditorBottomPanel : public DockTabContainer {
 
 	int previous_tab = -1;
 	bool lock_panel_switching = false;
+	bool pinned = false;
+	float collapsed_height = 0;
+	int open_tab = -1;
+	float slide = 1.0;
+	bool closing = false;
+	bool restoring = false;
+	Ref<Tween> slide_tween;
+	Ref<StyleBoxFlat> drawer_style;
+
+	bool _is_floating() const;
+	float _get_tabs_height() const;
+	float _get_drawer_gap() const;
+	void _animate(float p_to);
+	void _set_slide(float p_slide);
+	void _apply_slide();
+	void _update_game_cutout();
+	void _draw_tabs_background();
+	Control *_get_tabs_control() const;
+	void _finish_closing();
 	LocalVector<EditorDock *> bottom_docks;
 	HashMap<String, int> dock_offsets;
 
@@ -74,10 +95,15 @@ class EditorBottomPanel : public DockTabContainer {
 	void _pin_button_toggled(bool p_pressed);
 	void _expand_button_toggled(bool p_pressed);
 	void _update_center_split_offset();
+	void _apply_drawer_layout();
+	bool _closes_on_outside_click(const EditorDock *p_dock) const;
+	bool _handle_drawer_shortcut(const Ref<InputEvent> &p_event);
 	EditorDock *_get_dock_from_control(Control *p_control) const;
 
 protected:
 	void _notification(int p_what);
+	virtual void input(const Ref<InputEvent> &p_event) override;
+	virtual bool has_point(const Point2 &p_point) const override;
 
 public:
 	virtual void dock_closed(EditorDock *p_dock) override;
