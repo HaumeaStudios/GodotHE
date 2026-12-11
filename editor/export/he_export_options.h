@@ -1,0 +1,61 @@
+/**************************************************************************/
+/*  he_export_options.h                                                   */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "core/io/config_file.h"
+#include "editor/export/editor_export_preset.h"
+
+// Godot HE export settings of a preset. They live in `.godot/he/export.cfg`, never in
+// `export_presets.cfg`, so official Godot sees the same presets as always.
+class HEExportOptions {
+	static String _get_config_path();
+	static Variant _get(const Ref<EditorExportPreset> &p_preset, const String &p_option, const Variant &p_default);
+	static void _set(const Ref<EditorExportPreset> &p_preset, const String &p_option, const Variant &p_value);
+
+public:
+	static constexpr const char *ENV_PROTECT = "GODOT_HE_PROTECT";
+	static constexpr const char *ENV_KEY = "GODOT_HE_PROTECTION_KEY";
+
+	static bool is_protection_supported(const Ref<EditorExportPreset> &p_preset);
+	static bool is_protection_enabled(const Ref<EditorExportPreset> &p_preset);
+	static void set_protection_enabled(const Ref<EditorExportPreset> &p_preset, bool p_enabled);
+
+	// Hexadecimal. Created the first time it is needed.
+	static String get_key(const Ref<EditorExportPreset> &p_preset);
+	static void set_key(const Ref<EditorExportPreset> &p_preset, const String &p_key);
+	static bool is_key_valid(const String &p_key);
+
+	// Empty unless the preset is protected.
+	static Vector<uint8_t> resolve_key(const Ref<EditorExportPreset> &p_preset);
+
+	static void copy_options(const Ref<EditorExportPreset> &p_from, const Ref<EditorExportPreset> &p_to);
+	static void rename_preset(const String &p_from, const String &p_to);
+};

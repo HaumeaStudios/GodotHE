@@ -36,6 +36,7 @@
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/file_access_pack.h"
+#include "core/io/he_pack_protection.h"
 #include "core/io/marshalls.h"
 #include "core/io/resource_uid.h"
 #include "core/object/callable_mp.h"
@@ -693,6 +694,9 @@ void ProjectSettings::_handle_editor_setting_compat(const String &p_original_set
  *    If nothing was found, error out.
  */
 Error ProjectSettings::_setup(const String &p_path, const String &p_main_pack, bool p_upwards, bool p_ignore_override) {
+#ifndef TOOLS_ENABLED
+	p_ignore_override = p_ignore_override || HEPackProtection::is_active();
+#endif
 	if (!OS::get_singleton()->get_resource_dir().is_empty()) {
 		// OS will call ProjectSettings->get_resource_path which will be empty if not overridden!
 		// If the OS would rather use a specific location, then it will not be empty.
@@ -828,6 +832,12 @@ Error ProjectSettings::_setup(const String &p_path, const String &p_main_pack, b
 	}
 #endif // MACOS_ENABLED
 
+#ifndef TOOLS_ENABLED
+	if (HEPackProtection::is_active()) {
+		return ERR_FILE_NOT_FOUND;
+	}
+#endif
+
 	// Nothing was found, try to find a project file in provided path (`p_path`)
 	// or, if requested (`p_upwards`) in parent directories.
 
@@ -886,6 +896,9 @@ Error ProjectSettings::_setup(const String &p_path, const String &p_main_pack, b
 }
 
 Error ProjectSettings::setup(const String &p_path, const String &p_main_pack, bool p_upwards, bool p_ignore_override) {
+#ifndef TOOLS_ENABLED
+	p_ignore_override = p_ignore_override || HEPackProtection::is_active();
+#endif
 	Error err = _setup(p_path, p_main_pack, p_upwards, p_ignore_override);
 #ifdef OVERRIDE_ENABLED
 	if (err == OK && !p_ignore_override) {

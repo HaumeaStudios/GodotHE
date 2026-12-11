@@ -38,6 +38,8 @@
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "editor/export/editor_export.h"
+#include "editor/export/he_export_options.h"
+#include "editor/export/he_export_panel.h"
 #include "editor/file_system/editor_file_system.h"
 #include "editor/gui/editor_file_dialog.h"
 #include "editor/import/resource_importer_texture_settings.h"
@@ -450,6 +452,7 @@ void ProjectExportDialog::_edit_preset(int p_index) {
 		enc_ex_filters->set_text(enc_ex_filters_str);
 	}
 
+	he_panel->edit(current);
 	bool enc_pck_mode = current->get_enc_pck();
 	enc_pck->set_pressed(enc_pck_mode);
 
@@ -637,6 +640,7 @@ void ProjectExportDialog::_name_changed(const String &p_string) {
 		return;
 	}
 
+	HEExportOptions::rename_preset(current->get_name(), trimmed_name);
 	current->set_name(trimmed_name);
 	_update_presets();
 }
@@ -848,6 +852,7 @@ void ProjectExportDialog::_duplicate_preset() {
 		preset->set(E.key, E.value);
 	}
 
+	HEExportOptions::copy_options(current, preset);
 	EditorExport::get_singleton()->add_export_preset(preset);
 	_update_presets();
 	_edit_preset(EditorExport::get_singleton()->get_export_preset_count() - 1);
@@ -2015,6 +2020,9 @@ ProjectExportDialog::ProjectExportDialog() {
 	script_mode->connect(SceneStringName(item_selected), callable_mp(this, &ProjectExportDialog::_script_export_mode_changed));
 
 	sections->add_child(script_vb);
+
+	he_panel = memnew(HEExportPanel);
+	sections->add_child(he_panel);
 
 	sections->connect("tab_changed", callable_mp(this, &ProjectExportDialog::_tab_changed));
 

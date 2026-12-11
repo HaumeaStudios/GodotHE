@@ -34,6 +34,7 @@
 #include "run_icon_svg.gen.h"
 
 #include "core/config/project_settings.h"
+#include "core/io/he_pack_protection.h"
 #include "core/io/marshalls.h"
 #include "core/io/plist.h"
 #include "core/io/zip_io.h"
@@ -45,6 +46,7 @@
 #include "editor/editor_string_names.h"
 #include "editor/export/codesign.h"
 #include "editor/export/editor_export.h"
+#include "editor/export/he_export_options.h"
 #include "editor/export/lipo.h"
 #include "editor/export/macho.h"
 #include "editor/file_system/editor_paths.h"
@@ -2296,6 +2298,15 @@ Error EditorExportPlatformMacOS::export_project(const Ref<EditorExportPreset> &p
 		unzOpenCurrentFile(src_pkg_zip);
 		unzReadCurrentFile(src_pkg_zip, data.ptrw(), data.size());
 		unzCloseCurrentFile(src_pkg_zip);
+
+		if (HEExportOptions::is_protection_enabled(p_preset) && file.get_file().begins_with("godot_macos_")) {
+			const Vector<uint8_t> key = HEExportOptions::resolve_key(p_preset);
+			if (key.is_empty() || HEPackProtection::provision(data.ptrw(), data.size(), key) == 0) {
+				add_message(EXPORT_MESSAGE_ERROR, TTR("Protection"), TTR("Protected exports need a Godot HE export template and a valid key."));
+				err = ERR_INVALID_DATA;
+				break;
+			}
+		}
 
 		// Write.
 		file = file.replace_first("macos_template.app/", "");

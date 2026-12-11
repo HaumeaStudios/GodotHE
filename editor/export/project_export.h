@@ -46,6 +46,7 @@ class LinkButton;
 class MenuButton;
 class OptionButton;
 class PopupMenu;
+class HEExportPanel;
 class ProjectExportDialog;
 class RichTextLabel;
 class SpinBox;
@@ -75,6 +76,7 @@ class ProjectExportDialog : public ConfirmationDialog {
 	GDCLASS(ProjectExportDialog, ConfirmationDialog);
 
 	HSplitContainer *main_split = nullptr;
+	HEExportPanel *he_panel = nullptr;
 	TabContainer *sections = nullptr;
 
 	MenuButton *add_preset = nullptr;

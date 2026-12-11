@@ -32,9 +32,17 @@
 
 #include "core/io/file_access_encrypted.h"
 #include "core/io/file_access_patched.h"
+#include "core/io/he_pack_protection.h"
 #include "core/object/script_language.h"
 #include "core/os/os.h"
 #include "core/version.h"
+
+static Vector<uint8_t> _get_builtin_key() {
+	Vector<uint8_t> key;
+	key.resize(32);
+	memcpy(key.ptrw(), script_encryption_key, 32);
+	return key;
+}
 
 Error PackedData::add_pack(const String &p_path, bool p_replace_files, uint64_t p_offset, const Vector<uint8_t> &p_decryption_key) {
 	for (int i = 0; i < sources.size(); i++) {
@@ -46,7 +54,7 @@ Error PackedData::add_pack(const String &p_path, bool p_replace_files, uint64_t 
 	return ERR_FILE_UNRECOGNIZED;
 }
 
-void PackedData::add_path(const String &p_pkg_path, const String &p_path, uint64_t p_ofs, uint64_t p_size, const uint8_t *p_md5, PackSource *p_src, bool p_replace_files, bool p_encrypted, bool p_bundle, bool p_delta, const String &p_salt) {
+void PackedData::add_path(const String &p_pkg_path, const String &p_path, uint64_t p_ofs, uint64_t p_size, const uint8_t *p_md5, PackSource *p_src, bool p_replace_files, bool p_encrypted, bool p_bundle, bool p_delta, const String &p_salt, bool p_authenticated) {
 	String simplified_path = p_path.simplify_path().trim_prefix("res://");
 	PathMD5 pmd5(simplified_path.md5_buffer());
 
@@ -54,6 +62,7 @@ void PackedData::add_path(const String &p_pkg_path, const String &p_path, uint64
 
 	PackedFile pf;
 	pf.encrypted = p_encrypted;
+	pf.authenticated = p_authenticated;
 	pf.bundle = p_bundle;
 	pf.delta = p_delta;
 	pf.pack = p_pkg_path;
@@ -223,10 +232,34 @@ bool PackedSourcePCK::try_open_pack(const String &p_path, bool p_replace_files, 
 
 	bool pck_header_found = false;
 
+	uint32_t header_magic = PACK_HEADER_MAGIC;
+#ifndef TOOLS_ENABLED
+	if (HEPackProtection::is_active()) {
+		const Vector<uint8_t> he_key = HEPackProtection::get_key();
+		if (he_key.is_empty()) {
+			return false;
+		}
+		header_magic = HEPackProtection::get_magic(he_key);
+	}
+#else
+	if (p_decryption_key.size() == HEPackProtection::KEY_SIZE && p_offset == 0) {
+		// Protected pack used as the base of a patch.
+		const uint32_t he_magic = HEPackProtection::get_magic(p_decryption_key);
+		Ref<FileAccess> probe = FileAccess::open(p_path, FileAccess::READ);
+		if (probe.is_valid() && probe->get_length() > 4) {
+			const bool at_start = probe->get_32() == he_magic;
+			probe->seek(probe->get_length() - 4);
+			if (at_start || probe->get_32() == he_magic) {
+				header_magic = he_magic;
+			}
+		}
+	}
+#endif
+
 	// Search for the header at the start offset - standalone PCK file.
 	f->seek(p_offset);
 	uint32_t magic = f->get_32();
-	if (magic == PACK_HEADER_MAGIC) {
+	if (magic == header_magic) {
 		pck_header_found = true;
 	}
 
@@ -243,7 +276,7 @@ bool PackedSourcePCK::try_open_pack(const String &p_path, bool p_replace_files, 
 			for (int i = 0; i < 8; i++) {
 				f->seek(pck_off);
 				magic = f->get_32();
-				if (magic == PACK_HEADER_MAGIC) {
+				if (magic == header_magic) {
 #ifdef DEBUG_ENABLED
 					print_verbose("PCK header found in executable pck section, loading from offset 0x" + String::num_int64(pck_off - 4, 16));
 #endif
@@ -266,12 +299,12 @@ bool PackedSourcePCK::try_open_pack(const String &p_path, bool p_replace_files, 
 		f->seek(f->get_position() - 4);
 		magic = f->get_32();
 
-		if (magic == PACK_HEADER_MAGIC) {
+		if (magic == header_magic) {
 			f->seek(f->get_position() - 12);
 			uint64_t ds = f->get_64();
 			f->seek(f->get_position() - ds - 8);
 			magic = f->get_32();
-			if (magic == PACK_HEADER_MAGIC) {
+			if (magic == header_magic) {
 #ifdef DEBUG_ENABLED
 				print_verbose("PCK header found at the end of executable, loading from offset 0x" + String::num_int64(f->get_position() - 4, 16));
 #endif
@@ -299,6 +332,11 @@ bool PackedSourcePCK::try_open_pack(const String &p_path, bool p_replace_files, 
 	bool enc_directory = (pack_flags & PACK_DIR_ENCRYPTED);
 	bool rel_filebase = (pack_flags & PACK_REL_FILEBASE); // Note: Always enabled for V3.
 	bool sparse_bundle = (pack_flags & PACK_SPARSE_BUNDLE);
+	bool authenticated = (pack_flags & PACK_HE_AUTHENTICATED);
+#ifndef TOOLS_ENABLED
+	// Otherwise anyone could swap the pack for one which reads the protected files.
+	ERR_FAIL_COND_V_MSG(HEPackProtection::is_active() && !(enc_directory && authenticated), false, vformat("This game only loads its own protected packs: \"%s\".", p_path));
+#endif
 	String salt;
 
 	uint64_t file_base = f->get_64();
@@ -340,8 +378,11 @@ bool PackedSourcePCK::try_open_pack(const String &p_path, bool p_replace_files, 
 		} else
 #endif
 		{
-			key.resize(32);
-			memcpy(key.ptrw(), script_encryption_key, 32);
+			key = authenticated ? HEPackProtection::get_key() : _get_builtin_key();
+			ERR_FAIL_COND_V_MSG(key.is_empty(), false, "This template can't open Godot HE protected packs.");
+		}
+		if (authenticated) {
+			fae->set_authenticated("directory");
 		}
 
 		Error err = fae->open_and_parse(f, key, FileAccessEncrypted::MODE_READ, false);
@@ -366,7 +407,7 @@ bool PackedSourcePCK::try_open_pack(const String &p_path, bool p_replace_files, 
 		if (flags & PACK_FILE_REMOVAL) { // The file was removed.
 			PackedData::get_singleton()->remove_path(path);
 		} else {
-			PackedData::get_singleton()->add_path(p_path, path, file_base + ofs, size, md5, this, p_replace_files, (flags & PACK_FILE_ENCRYPTED), sparse_bundle, (flags & PACK_FILE_DELTA), salt);
+			PackedData::get_singleton()->add_path(p_path, path, file_base + ofs, size, md5, this, p_replace_files, (flags & PACK_FILE_ENCRYPTED), sparse_bundle, (flags & PACK_FILE_DELTA), salt, authenticated);
 		}
 	}
 
@@ -568,8 +609,11 @@ FileAccessPack::FileAccessPack(const String &p_path, const PackedData::PackedFil
 		} else
 #endif
 		{
-			key.resize(32);
-			memcpy(key.ptrw(), script_encryption_key, 32);
+			key = pf.authenticated ? HEPackProtection::get_key() : _get_builtin_key();
+			ERR_FAIL_COND_MSG(key.is_empty(), "This template can't open Godot HE protected packs.");
+		}
+		if (pf.authenticated) {
+			fae->set_authenticated(p_path.simplify_path().trim_prefix("res://"));
 		}
 
 		Error err = fae->open_and_parse(f, key, FileAccessEncrypted::MODE_READ, false);

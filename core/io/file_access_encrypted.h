@@ -56,12 +56,20 @@ private:
 	mutable uint64_t pos = 0;
 	mutable bool eofed = false;
 	bool use_magic = true;
+	bool authenticated = false;
+	CharString auth_context;
+
+	void _compute_tag(uint64_t p_length, const uint8_t *p_data, uint64_t p_size, uint8_t *r_tag) const;
 
 	void _close();
 
 public:
 	Error open_and_parse(Ref<FileAccess> p_base, const Vector<uint8_t> &p_key, Mode p_mode, bool p_with_magic = true, const Vector<uint8_t> &p_iv = Vector<uint8_t>());
 	Error open_and_parse_password(Ref<FileAccess> p_base, const String &p_key, Mode p_mode);
+
+	// Godot HE packs: HMAC-SHA256 over the ciphertext instead of an MD5 of the plaintext.
+	// The context ties the data to its path, so files of a pack can't be swapped. Call it before opening.
+	void set_authenticated(const String &p_context);
 
 	Vector<uint8_t> get_iv() const { return iv; }
 

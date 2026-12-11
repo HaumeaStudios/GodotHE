@@ -30,7 +30,24 @@
 
 #include "file_access_encrypted.h"
 
+#include "core/crypto/crypto_core.h"
+#include "core/io/he_pack_protection.h"
+#include "core/io/marshalls.h"
 #include "core/variant/variant.h"
+
+void FileAccessEncrypted::set_authenticated(const String &p_context) {
+	authenticated = true;
+	auth_context = p_context.utf8();
+}
+
+void FileAccessEncrypted::_compute_tag(uint64_t p_length, const uint8_t *p_data, uint64_t p_size, uint8_t *r_tag) const {
+	uint8_t sizes[16];
+	encode_uint64(auth_context.length(), sizes);
+	encode_uint64(p_length, sizes + 8);
+	HEPackProtection::hmac_sha256(HEPackProtection::derive_key(key, "he-pack-authentication", auth_context),
+			{ sizes, (const uint8_t *)auth_context.get_data(), iv.ptr(), p_data },
+			{ sizeof(sizes), (uint64_t)auth_context.length(), (uint64_t)iv.size(), p_size }, r_tag);
+}
 
 Error FileAccessEncrypted::open_and_parse(Ref<FileAccess> p_base, const Vector<uint8_t> &p_key, Mode p_mode, bool p_with_magic, const Vector<uint8_t> &p_iv) {
 	ERR_FAIL_COND_V_MSG(file.is_valid(), ERR_ALREADY_IN_USE, vformat("Can't open file while another file from path '%s' is open.", file->get_path_absolute()));
@@ -64,7 +81,12 @@ Error FileAccessEncrypted::open_and_parse(Ref<FileAccess> p_base, const Vector<u
 		}
 
 		unsigned char md5d[16];
-		p_base->get_buffer(md5d, 16);
+		uint8_t tag[HEPackProtection::TAG_SIZE];
+		if (authenticated) {
+			p_base->get_buffer(tag, sizeof(tag));
+		} else {
+			p_base->get_buffer(md5d, 16);
+		}
 		length = p_base->get_64();
 
 		iv.resize(16);
@@ -80,6 +102,28 @@ Error FileAccessEncrypted::open_and_parse(Ref<FileAccess> p_base, const Vector<u
 
 		uint64_t blen = p_base->get_buffer(data.ptrw(), ds);
 		ERR_FAIL_COND_V(blen != ds, ERR_FILE_CORRUPT);
+
+		if (authenticated) {
+			uint8_t expected[HEPackProtection::TAG_SIZE];
+			_compute_tag(length, data.ptr(), ds, expected);
+			uint8_t difference = 0;
+			for (int i = 0; i < HEPackProtection::TAG_SIZE; i++) {
+				difference |= expected[i] ^ tag[i];
+			}
+			if (difference != 0) {
+				data.clear();
+				length = 0;
+				ERR_FAIL_V_MSG(ERR_FILE_CORRUPT, "The authentication of an encrypted file failed. It was modified, or the key is not the one of this project.");
+			}
+			// Every file has its own key: finding one in memory does not open the rest.
+			Vector<uint8_t> encryption_key = HEPackProtection::derive_key(key, "he-pack-encryption", auth_context);
+			CryptoCore::decrypt_cfb(data.ptrw(), data.ptrw(), ds, encryption_key.ptrw(), encryption_key.size(), iv.ptrw());
+			HEPackProtection::wipe(encryption_key);
+			HEPackProtection::wipe(key);
+			data.resize(length);
+			file = p_base;
+			return OK;
+		}
 
 		CryptoCore::decrypt_cfb(data.ptrw(), data.ptrw(), ds, key.ptrw(), key.size(), iv.ptrw());
 		data.resize(length);
@@ -129,14 +173,23 @@ void FileAccessEncrypted::_close() {
 		compressed.resize(len);
 		memcpy(compressed.ptr(), data.ptr(), data.size());
 		memset(compressed.ptr() + data.size(), 0, len - data.size());
-		Error err = CryptoCore::encrypt_cfb(compressed.ptr(), compressed.ptr(), len, key.ptr(), key.size(), iv.ptr());
+		const Vector<uint8_t> encryption_key = authenticated ? HEPackProtection::derive_key(key, "he-pack-encryption", auth_context) : key;
+		// Encrypting updates the vector.
+		Vector<uint8_t> working_iv = iv;
+		Error err = CryptoCore::encrypt_cfb(compressed.ptr(), compressed.ptr(), len, encryption_key.ptr(), encryption_key.size(), working_iv.ptrw());
 		ERR_FAIL_COND_MSG(err, "Error encrypting file data: " + itos(err));
 
 		if (use_magic) {
 			file->store_32(ENCRYPTED_HEADER_MAGIC);
 		}
 
-		file->store_buffer(hash, 16);
+		if (authenticated) {
+			uint8_t tag[HEPackProtection::TAG_SIZE];
+			_compute_tag(data.size(), compressed.ptr(), len, tag);
+			file->store_buffer(tag, sizeof(tag));
+		} else {
+			file->store_buffer(hash, 16);
+		}
 		file->store_64(data.size());
 		file->store_buffer(iv.ptr(), 16);
 

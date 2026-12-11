@@ -38,6 +38,7 @@
 #include "core/io/dir_access.h"
 #include "core/io/file_access_encrypted.h"
 #include "core/io/file_access_pack.h" // PACK_HEADER_MAGIC, PACK_FORMAT_VERSION
+#include "core/io/he_pack_protection.h"
 #include "core/io/image.h"
 #include "core/io/image_loader.h"
 #include "core/io/resource_loader.h"
@@ -54,6 +55,7 @@
 #include "editor/editor_string_names.h"
 #include "editor/export/editor_export.h"
 #include "editor/export/editor_export_plugin.h"
+#include "editor/export/he_export_options.h"
 #include "editor/file_system/editor_file_system.h"
 #include "editor/file_system/editor_paths.h"
 #include "editor/script/script_editor_plugin.h"
@@ -331,6 +333,11 @@ Error EditorExportPlatform::_extract_android_assets(const String &p_bundle_path,
 	return err;
 }
 
+// The key of protected Godot HE exports, or the one of the preset.
+static Vector<uint8_t> _resolve_pack_key(const Ref<EditorExportPreset> &p_preset) {
+	return HEExportOptions::is_protection_enabled(p_preset) ? HEExportOptions::resolve_key(p_preset) : p_preset->resolve_script_encryption_key();
+}
+
 Error EditorExportPlatform::_load_patches(const Ref<EditorExportPreset> &p_preset, const Vector<String> &p_patches) {
 	if (!p_patches.is_empty()) {
 		for (const String &path : p_patches) {
@@ -348,7 +355,7 @@ Error EditorExportPlatform::_load_patches(const Ref<EditorExportPreset> &p_prese
 				patch_temp_dirs.push_back(temp_dir);
 			}
 
-			Error err = PackedData::get_singleton()->add_pack(pck_path, true, 0, p_preset->resolve_script_encryption_key());
+			Error err = PackedData::get_singleton()->add_pack(pck_path, true, 0, _resolve_pack_key(p_preset));
 			if (err != OK) {
 				_unload_patches();
 				add_message(EXPORT_MESSAGE_ERROR, TTR("Patch Creation"), vformat(TTR("Could not load patch pack with path \"%s\"."), pck_path));
@@ -375,9 +382,10 @@ void EditorExportPlatform::_unload_patches() {
 }
 
 Error EditorExportPlatform::_encrypt_and_store_data(Ref<FileAccess> p_fd, const Ref<EditorExportPreset> &p_preset, const String &p_path, const Vector<uint8_t> &p_data, bool &r_encrypt) {
-	r_encrypt = false;
+	const Vector<uint8_t> he_key = HEExportOptions::resolve_key(p_preset);
+	r_encrypt = !he_key.is_empty();
 
-	if (p_preset->get_enc_pck()) {
+	if (!r_encrypt && p_preset->get_enc_pck()) {
 		for (const String &filter : p_preset->get_enc_in_filters()) {
 			if (p_path.matchn(filter) || p_path.trim_prefix("res://").matchn(filter)) {
 				r_encrypt = true;
@@ -396,10 +404,10 @@ Error EditorExportPlatform::_encrypt_and_store_data(Ref<FileAccess> p_fd, const 
 	Ref<FileAccessEncrypted> fae;
 	Ref<FileAccess> ftmp = p_fd;
 	if (r_encrypt) {
-		Vector<uint8_t> key = p_preset->resolve_script_encryption_key();
+		Vector<uint8_t> key = he_key.is_empty() ? p_preset->resolve_script_encryption_key() : he_key;
 		Vector<uint8_t> iv;
 		uint64_t seed = p_preset->get_seed();
-		if (seed != 0) {
+		if (seed != 0 && he_key.is_empty()) {
 			const uint8_t *ptr = p_data.ptr();
 			int64_t len = p_data.size();
 			for (int64_t i = 0; i < len; i++) {
@@ -416,6 +424,9 @@ Error EditorExportPlatform::_encrypt_and_store_data(Ref<FileAccess> p_fd, const 
 		fae.instantiate();
 		ERR_FAIL_COND_V(fae.is_null(), ERR_FILE_CANT_OPEN);
 
+		if (!he_key.is_empty()) {
+			fae->set_authenticated(p_path.trim_prefix("res://"));
+		}
 		Error err = fae->open_and_parse(ftmp, key, FileAccessEncrypted::MODE_WRITE_AES256, false, iv);
 		ERR_FAIL_COND_V(err != OK, ERR_FILE_CANT_OPEN);
 		ftmp = fae;
@@ -483,7 +494,7 @@ Error EditorExportPlatform::_save_pack_file(const Ref<EditorExportPreset> &p_pre
 }
 
 Error EditorExportPlatform::_save_pack_patch_file(const Ref<EditorExportPreset> &p_preset, void *p_userdata, const SaveFileInfo &p_info, const Vector<uint8_t> &p_data) {
-	Ref<FileAccess> old_file = PackedData::get_singleton()->try_open_path(p_info.path, p_preset->resolve_script_encryption_key());
+	Ref<FileAccess> old_file = PackedData::get_singleton()->try_open_path(p_info.path, _resolve_pack_key(p_preset));
 	if (old_file.is_null()) {
 		return _save_pack_file(p_preset, p_userdata, p_info, p_data);
 	}
@@ -604,6 +615,12 @@ String EditorExportPlatform::find_export_template(const String &p_template_file_
 
 	if (FileAccess::exists(template_path)) {
 		return template_path;
+	}
+
+	// Godot HE ships its templates next to the editor.
+	const String bundled_path = OS::get_singleton()->get_executable_path().get_base_dir().path_join("export_templates").path_join(p_template_file_name);
+	if (FileAccess::exists(bundled_path)) {
+		return bundled_path;
 	}
 
 	// Not found.
@@ -2145,8 +2162,8 @@ Dictionary EditorExportPlatform::_save_zip_patch(const Ref<EditorExportPreset> &
 	return ret;
 }
 
-bool EditorExportPlatform::_store_header(Ref<FileAccess> p_fd, bool p_enc, bool p_sparse, uint64_t &r_file_base_ofs, uint64_t &r_dir_base_ofs, const String &p_salt) {
-	p_fd->store_32(PACK_HEADER_MAGIC);
+bool EditorExportPlatform::_store_header(Ref<FileAccess> p_fd, bool p_enc, bool p_sparse, uint64_t &r_file_base_ofs, uint64_t &r_dir_base_ofs, const String &p_salt, const Vector<uint8_t> &p_he_key) {
+	p_fd->store_32(p_he_key.is_empty() ? PACK_HEADER_MAGIC : HEPackProtection::get_magic(p_he_key));
 	p_fd->store_32(PACK_FORMAT_VERSION);
 	p_fd->store_32(GODOT_VERSION_MAJOR);
 	p_fd->store_32(GODOT_VERSION_MINOR);
@@ -2158,6 +2175,9 @@ bool EditorExportPlatform::_store_header(Ref<FileAccess> p_fd, bool p_enc, bool 
 	}
 	if (p_sparse) {
 		pack_flags |= PACK_SPARSE_BUNDLE;
+	}
+	if (!p_he_key.is_empty()) {
+		pack_flags |= PACK_HE_AUTHENTICATED;
 	}
 	p_fd->store_32(pack_flags); // Flags.
 
@@ -2184,7 +2204,7 @@ bool EditorExportPlatform::_store_header(Ref<FileAccess> p_fd, bool p_enc, bool 
 	return true;
 }
 
-bool EditorExportPlatform::_encrypt_and_store_directory(Ref<FileAccess> p_fd, PackData &p_pack_data, const Vector<uint8_t> &p_key, uint64_t p_seed, uint64_t p_file_base) {
+bool EditorExportPlatform::_encrypt_and_store_directory(Ref<FileAccess> p_fd, PackData &p_pack_data, const Vector<uint8_t> &p_key, uint64_t p_seed, uint64_t p_file_base, bool p_he_authenticated) {
 	Ref<FileAccessEncrypted> fae;
 	Ref<FileAccess> fhead = p_fd;
 
@@ -2217,6 +2237,9 @@ bool EditorExportPlatform::_encrypt_and_store_directory(Ref<FileAccess> p_fd, Pa
 			}
 		}
 
+		if (p_he_authenticated) {
+			fae->set_authenticated("directory");
+		}
 		Error err = fae->open_and_parse(fhead, p_key, FileAccessEncrypted::MODE_WRITE_AES256, false, iv);
 		if (err != OK) {
 			return false;
@@ -2303,7 +2326,12 @@ Error EditorExportPlatform::save_pack(const Ref<EditorExportPreset> &p_preset, b
 	uint64_t file_base_ofs = 0;
 	uint64_t dir_base_ofs = 0;
 
-	_store_header(f, p_preset->get_enc_pck() && p_preset->get_enc_directory(), false, file_base_ofs, dir_base_ofs, String());
+	const Vector<uint8_t> he_key = HEExportOptions::resolve_key(p_preset);
+	if (he_key.is_empty() && HEExportOptions::is_protection_enabled(p_preset)) {
+		add_message(EXPORT_MESSAGE_ERROR, TTR("Protection"), TTR("The protection key is not valid."));
+		return ERR_INVALID_DATA;
+	}
+	_store_header(f, !he_key.is_empty() || (p_preset->get_enc_pck() && p_preset->get_enc_directory()), false, file_base_ofs, dir_base_ofs, String(), he_key);
 
 	// Align for first file.
 	int file_padding = _get_pad(PCK_PADDING, f->get_position());
@@ -2352,8 +2380,11 @@ Error EditorExportPlatform::save_pack(const Ref<EditorExportPreset> &p_preset, b
 	if (p_preset->get_enc_pck() && p_preset->get_enc_directory()) {
 		key = p_preset->resolve_script_encryption_key();
 	}
+	if (!he_key.is_empty()) {
+		key = he_key;
+	}
 
-	if (!_encrypt_and_store_directory(f, pd, key, p_preset->get_seed(), file_base)) {
+	if (!_encrypt_and_store_directory(f, pd, key, he_key.is_empty() ? p_preset->get_seed() : 0, file_base, !he_key.is_empty())) {
 		add_message(EXPORT_MESSAGE_ERROR, TTR("Save PCK"), TTR("Can't create encrypted file."));
 		return ERR_CANT_CREATE;
 	}
@@ -2368,7 +2399,7 @@ Error EditorExportPlatform::save_pack(const Ref<EditorExportPreset> &p_preset, b
 
 		uint64_t pck_size = f->get_position() - pck_start_pos;
 		f->store_64(pck_size);
-		f->store_32(PACK_HEADER_MAGIC);
+		f->store_32(he_key.is_empty() ? PACK_HEADER_MAGIC : HEPackProtection::get_magic(he_key));
 
 		if (r_embedded_size) {
 			*r_embedded_size = f->get_position() - embed_pos;

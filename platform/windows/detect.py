@@ -368,6 +368,10 @@ def configure_msvc(env: "SConsEnvironment"):
 
         env["SPAWN"] = spawn_capture
 
+    if not env["use_llvm"]:
+        # Keep the paths of the build machine out of the binaries.
+        env.AppendUnique(CCFLAGS=["/d1trimfile:" + os.getcwd() + "\\"])
+
     if env["debug_crt"]:
         # Always use dynamic runtime, static debug CRT breaks thread_local.
         env.AppendUnique(CCFLAGS=["/MDd"])

@@ -33,9 +33,11 @@
 #include "core/config/project_settings.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/io/he_pack_protection.h"
 #include "core/io/zip_io.h"
 #include "core/os/os.h"
 #include "core/os/shared_object.h"
+#include "editor/export/he_export_options.h"
 #include "scene/resources/image_texture.h" // IWYU pragma: keep. Misdetection of `logo`.
 
 void EditorExportPlatformPC::get_preset_features(const Ref<EditorExportPreset> &p_preset, List<String> *r_features) const {
@@ -355,6 +357,21 @@ Error EditorExportPlatformPC::prepare_template(const Ref<EditorExportPreset> &p_
 	if (err != OK) {
 		add_message(EXPORT_MESSAGE_ERROR, TTR("Prepare Template"), TTR("Failed to copy export template."));
 		return err;
+	}
+
+	if (HEExportOptions::is_protection_enabled(p_preset)) {
+		const Vector<uint8_t> key = HEExportOptions::resolve_key(p_preset);
+		if (key.is_empty()) {
+			add_message(EXPORT_MESSAGE_ERROR, TTR("Protection"), TTR("The protection key is not valid."));
+			return ERR_INVALID_DATA;
+		}
+		err = HEPackProtection::provision_file(p_path, key);
+		if (err != OK) {
+			// Never ship an executable which can't read its own pack, or one that looks protected and is not.
+			da->remove(p_path);
+			add_message(EXPORT_MESSAGE_ERROR, TTR("Protection"), err == ERR_FILE_UNRECOGNIZED ? TTR("Protected exports need a Godot HE export template. This one is from another engine.") : TTR("Failed to write the protection key in the exported executable."));
+			return err;
+		}
 	}
 
 	return err;

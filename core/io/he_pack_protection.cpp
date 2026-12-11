@@ -1,0 +1,258 @@
+/**************************************************************************/
+/*  he_pack_protection.cpp                                                */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "he_pack_protection.h"
+
+#include "core/crypto/crypto_core.h"
+#include "core/error/error_macros.h"
+#include "core/io/file_access.h"
+#include "core/io/marshalls.h"
+#include "core/os/os.h"
+
+#ifdef WINDOWS_ENABLED
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+
+namespace {
+
+constexpr int MARKER_SIZE = 32;
+
+struct KeySlot {
+	uint8_t marker[MARKER_SIZE];
+	uint8_t mask_a[32];
+	uint8_t mask_b[32];
+	uint8_t wrapped[32];
+};
+
+// Volatile, so the empty slot is never folded into the code that reads it.
+// The exporter replaces the marker too: a protected game does not contain it.
+volatile KeySlot key_slot = {
+	{ 0x9d, 0x48, 0x45, 0x2d, 0x4b, 0x45, 0x59, 0x2d, 0x53, 0x4c, 0x4f, 0x54, 0x2d, 0x76, 0x31, 0xe3,
+			0x51, 0xc7, 0x0e, 0xa2, 0x7f, 0x16, 0xd8, 0x3b, 0x94, 0x6a, 0xf5, 0x20, 0xbc, 0x83, 0x4e, 0x17 },
+	{},
+	{},
+	{},
+};
+
+void wipe_memory(void *p_data, size_t p_size) {
+	volatile uint8_t *data = (volatile uint8_t *)p_data;
+	for (size_t i = 0; i < p_size; i++) {
+		data[i] = 0;
+	}
+}
+
+void derive_wrap(const uint8_t *p_mask_a, const uint8_t *p_mask_b, uint8_t r_wrap[32]) {
+	uint8_t material[64];
+	for (int i = 0; i < 32; i++) {
+		material[i] = p_mask_a[i] ^ p_mask_b[31 - i];
+		material[32 + i] = p_mask_b[i];
+	}
+	CryptoCore::sha256(material, sizeof(material), r_wrap);
+	wipe_memory(material, sizeof(material));
+}
+
+} // namespace
+
+bool HEPackProtection::_read_key(uint8_t *r_key) {
+	uint8_t mask_a[32];
+	uint8_t mask_b[32];
+	uint8_t filled = 0;
+	for (int i = 0; i < 32; i++) {
+		mask_a[i] = key_slot.mask_a[i];
+		mask_b[i] = key_slot.mask_b[i];
+		filled |= mask_a[i] | mask_b[i];
+	}
+	if (!filled) {
+		return false;
+	}
+	if (r_key) {
+		uint8_t wrap[32];
+		derive_wrap(mask_a, mask_b, wrap);
+		for (int i = 0; i < 32; i++) {
+			r_key[i] = key_slot.wrapped[i] ^ wrap[i];
+		}
+		wipe_memory(wrap, sizeof(wrap));
+	}
+	wipe_memory(mask_a, sizeof(mask_a));
+	wipe_memory(mask_b, sizeof(mask_b));
+	return true;
+}
+
+bool HEPackProtection::is_active() {
+	// Volatile reads and this result never change while running.
+	static const bool active = _read_key(nullptr);
+	return active;
+}
+
+bool HEPackProtection::is_debugger_attached() {
+#if defined(WINDOWS_ENABLED)
+	BOOL remote = FALSE;
+	return IsDebuggerPresent() || (CheckRemoteDebuggerPresent(GetCurrentProcess(), &remote) && remote);
+#elif defined(LINUXBSD_ENABLED)
+	Ref<FileAccess> status = FileAccess::open("/proc/self/status", FileAccess::READ);
+	while (status.is_valid() && !status->eof_reached()) {
+		const String line = status->get_line();
+		if (line.begins_with("TracerPid:")) {
+			return line.trim_prefix("TracerPid:").strip_edges().to_int() != 0;
+		}
+	}
+	return false;
+#else
+	return false;
+#endif
+}
+
+Vector<uint8_t> HEPackProtection::get_key() {
+	Vector<uint8_t> key;
+#ifndef DEBUG_ENABLED
+	ERR_FAIL_COND_V_MSG(is_debugger_attached(), key, "This game does not run under a debugger.");
+#endif
+	key.resize(KEY_SIZE);
+	if (!_read_key(key.ptrw())) {
+		key.clear();
+	}
+	return key;
+}
+
+void HEPackProtection::wipe(Vector<uint8_t> &r_data) {
+	if (!r_data.is_empty()) {
+		wipe_memory(r_data.ptrw(), r_data.size());
+	}
+	r_data.clear();
+}
+
+uint32_t HEPackProtection::get_magic(const Vector<uint8_t> &p_key) {
+	const Vector<uint8_t> derived = derive_key(p_key, "he-pack-magic");
+	ERR_FAIL_COND_V(derived.is_empty(), 0);
+	return decode_uint32(derived.ptr());
+}
+
+Vector<uint8_t> HEPackProtection::derive_key(const Vector<uint8_t> &p_key, const char *p_purpose, const CharString &p_context) {
+	Vector<uint8_t> derived;
+	ERR_FAIL_COND_V(p_key.size() != KEY_SIZE, derived);
+	derived.resize(KEY_SIZE);
+	hmac_sha256(p_key, { (const uint8_t *)p_purpose, (const uint8_t *)p_context.get_data() }, { strlen(p_purpose) + 1, (uint64_t)p_context.length() }, derived.ptrw());
+	return derived;
+}
+
+void HEPackProtection::hmac_sha256(const Vector<uint8_t> &p_key, const Vector<const uint8_t *> &p_parts, const Vector<uint64_t> &p_sizes, uint8_t r_tag[TAG_SIZE]) {
+	ERR_FAIL_COND(p_key.size() != KEY_SIZE || p_parts.size() != p_sizes.size());
+	constexpr int BLOCK_SIZE = 64;
+	uint8_t inner_pad[BLOCK_SIZE];
+	uint8_t outer_pad[BLOCK_SIZE];
+	for (int i = 0; i < BLOCK_SIZE; i++) {
+		const uint8_t byte = i < KEY_SIZE ? p_key[i] : 0;
+		inner_pad[i] = byte ^ 0x36;
+		outer_pad[i] = byte ^ 0x5c;
+	}
+
+	uint8_t inner[32];
+	CryptoCore::SHA256Context context;
+	context.start();
+	context.update(inner_pad, BLOCK_SIZE);
+	for (int i = 0; i < p_parts.size(); i++) {
+		if (p_sizes[i] > 0) {
+			context.update(p_parts[i], p_sizes[i]);
+		}
+	}
+	context.finish(inner);
+
+	CryptoCore::SHA256Context outer;
+	outer.start();
+	outer.update(outer_pad, BLOCK_SIZE);
+	outer.update(inner, sizeof(inner));
+	outer.finish(r_tag);
+	wipe_memory(inner_pad, sizeof(inner_pad));
+	wipe_memory(outer_pad, sizeof(outer_pad));
+}
+
+#ifdef TOOLS_ENABLED
+
+Vector<uint8_t> HEPackProtection::generate_key() {
+	Vector<uint8_t> key;
+	key.resize(KEY_SIZE);
+	if (CryptoCore::generate_random(key.ptrw(), KEY_SIZE) != OK) {
+		key.clear();
+	}
+	return key;
+}
+
+int HEPackProtection::provision(uint8_t *p_image, uint64_t p_size, const Vector<uint8_t> &p_key) {
+	ERR_FAIL_COND_V(p_key.size() != KEY_SIZE, 0);
+	uint8_t marker[MARKER_SIZE];
+	for (int i = 0; i < MARKER_SIZE; i++) {
+		marker[i] = key_slot.marker[i];
+	}
+
+	int count = 0;
+	for (uint64_t at = 0; at + sizeof(KeySlot) <= p_size;) {
+		const uint8_t *found = (const uint8_t *)memchr(p_image + at, marker[0], p_size - sizeof(KeySlot) - at + 1);
+		if (!found) {
+			break;
+		}
+		at = found - p_image;
+		if (memcmp(found, marker, MARKER_SIZE) != 0) {
+			at++;
+			continue;
+		}
+
+		KeySlot slot;
+		// Fresh masks each time: two exports of a project do not share these bytes.
+		ERR_FAIL_COND_V(CryptoCore::generate_random((uint8_t *)&slot, sizeof(slot)) != OK, 0);
+		uint8_t wrap[32];
+		derive_wrap(slot.mask_a, slot.mask_b, wrap);
+		for (int i = 0; i < 32; i++) {
+			slot.wrapped[i] = p_key[i] ^ wrap[i];
+		}
+		memcpy(p_image + at, &slot, sizeof(slot));
+		at += sizeof(KeySlot);
+		count++;
+	}
+	return count;
+}
+
+Error HEPackProtection::provision_file(const String &p_path, const Vector<uint8_t> &p_key) {
+	Error err = OK;
+	Vector<uint8_t> image = FileAccess::get_file_as_bytes(p_path, &err);
+	if (err != OK) {
+		return err;
+	}
+	if (provision(image.ptrw(), image.size(), p_key) == 0) {
+		return ERR_FILE_UNRECOGNIZED;
+	}
+	Ref<FileAccess> file = FileAccess::open(p_path, FileAccess::READ_WRITE, &err);
+	if (err != OK) {
+		return err;
+	}
+	return file->store_buffer(image.ptr(), image.size()) ? OK : ERR_FILE_CANT_WRITE;
+}
+
+#endif // TOOLS_ENABLED
