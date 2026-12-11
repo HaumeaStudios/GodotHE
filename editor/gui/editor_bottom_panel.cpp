@@ -38,19 +38,19 @@
 #include "editor/editor_string_names.h"
 #include "editor/gui/editor_toaster.h"
 #include "editor/gui/editor_version_button.h"
+#include "editor/run/game_view_plugin.h"
 #include "editor/scene/editor_scene_tabs.h"
 #include "editor/settings/editor_command_palette.h"
 #include "editor/settings/editor_settings.h"
-#include "editor/run/game_view_plugin.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/animation/tween.h"
-#include "scene/resources/style_box_flat.h"
 #include "scene/gui/box_container.h"
 #include "scene/gui/button.h"
 #include "scene/gui/separator.h"
 #include "scene/gui/split_container.h"
 #include "scene/gui/text_edit.h"
 #include "scene/main/window.h"
+#include "scene/resources/style_box_flat.h"
 
 void EditorBottomPanel::_notification(int p_what) {
 	switch (p_what) {

@@ -44,8 +44,9 @@
 #include "servers/display/display_server.h"
 
 #ifdef WINDOWS_ENABLED
-#include <dwmapi.h>
 #include <windows.h>
+
+#include <dwmapi.h>
 #endif
 
 bool EditorWindowFrame::is_enabled() {

@@ -34,9 +34,9 @@
 #include "key_mapping_windows.h"
 #include "native_menu_windows.h"
 #include "os_windows.h"
-#include "window_fade_windows.h"
 #include "tts_windows.h"
 #include "wgl_detect_version.h"
+#include "window_fade_windows.h"
 #include "winrt_utils.h"
 
 #include "core/config/engine.h"

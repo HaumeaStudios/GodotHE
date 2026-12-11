@@ -37,8 +37,9 @@
 #include "core/os/thread.h"
 #include "servers/display/display_server.h"
 
-#include <dwmapi.h>
 #include <windows.h>
+
+#include <dwmapi.h>
 
 namespace {
 

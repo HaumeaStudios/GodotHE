@@ -86,14 +86,14 @@
 #include "editor/gui/editor_about.h"
 #include "editor/gui/editor_bottom_panel.h"
 #include "editor/gui/editor_file_dialog.h"
-#include "editor/gui/editor_icon_manager.h"
-#include "editor/gui/editor_quick_open_dialog.h"
 #include "editor/gui/editor_he_widgets.h"
 #include "editor/gui/editor_header.h"
+#include "editor/gui/editor_icon_manager.h"
+#include "editor/gui/editor_quick_open_dialog.h"
 #include "editor/gui/editor_splash.h"
 #include "editor/gui/editor_title_bar.h"
-#include "editor/gui/editor_window_frame.h"
 #include "editor/gui/editor_toaster.h"
+#include "editor/gui/editor_window_frame.h"
 #include "editor/gui/progress_dialog.h"
 #include "editor/gui/window_wrapper.h"
 #include "editor/import/3d/editor_import_collada.h"
@@ -9913,7 +9913,6 @@ EditorNode::EditorNode() {
 		EditorWindowFrame::apply_to_main_window();
 		gui_base->add_child(memnew(EditorWindowEdges));
 	}
-
 
 	// Extend menu bar to window title.
 	if (can_expand) {
