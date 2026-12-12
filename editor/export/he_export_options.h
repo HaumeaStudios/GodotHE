@@ -42,11 +42,15 @@ class HEExportOptions {
 
 public:
 	static constexpr const char *ENV_PROTECT = "GODOT_HE_PROTECT";
+	static constexpr const char *ENV_NATIVE = "GODOT_HE_NATIVE";
 	static constexpr const char *ENV_KEY = "GODOT_HE_PROTECTION_KEY";
 
 	static bool is_protection_supported(const Ref<EditorExportPreset> &p_preset);
 	static bool is_protection_enabled(const Ref<EditorExportPreset> &p_preset);
 	static void set_protection_enabled(const Ref<EditorExportPreset> &p_preset, bool p_enabled);
+
+	static bool is_native_enabled(const Ref<EditorExportPreset> &p_preset);
+	static void set_native_enabled(const Ref<EditorExportPreset> &p_preset, bool p_enabled);
 
 	// Hexadecimal. Created the first time it is needed.
 	static String get_key(const Ref<EditorExportPreset> &p_preset);

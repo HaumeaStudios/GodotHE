@@ -1,0 +1,2 @@
+GDTEST_ANALYZER_ERROR
+>> ERROR at line 145: Too few arguments for "convert()" call. Expected at least 2 but received 1.

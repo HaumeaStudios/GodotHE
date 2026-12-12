@@ -31,6 +31,7 @@
 #pragma once
 
 #include "gdscript_utility_functions.h"
+#include "he_native.h"
 
 #include "core/object/ref_counted.h"
 #include "core/object/script_language.h"
@@ -308,6 +309,7 @@ public:
 		OPCODE_ASSERT,
 		OPCODE_BREAKPOINT,
 		OPCODE_LINE,
+		OPCODE_HE_NATIVE,
 		OPCODE_END
 	};
 
@@ -343,6 +345,8 @@ private:
 	friend class GDScriptCompiler;
 	friend class GDScriptByteCodeGenerator;
 	friend class GDScriptLanguage;
+	friend class HEGDScriptNative;
+	friend class HENativeCompiler;
 
 	StringName name;
 	StringName source;
@@ -420,6 +424,7 @@ private:
 	const GDScriptUtilityFunctions::FunctionPtr *_gds_utilities_ptr = nullptr;
 	const MethodBind *const *_methods_ptr = nullptr;
 	GDScriptFunction **_lambdas_ptr = nullptr;
+	HEGDScriptNative::Function _he_native = nullptr;
 
 #ifdef DEBUG_ENABLED
 	CharString func_cname;

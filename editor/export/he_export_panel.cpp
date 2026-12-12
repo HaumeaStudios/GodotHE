@@ -48,6 +48,8 @@ void HEExportPanel::_update() {
 	const bool supported = HEExportOptions::is_protection_supported(preset);
 	const bool enabled = HEExportOptions::is_protection_enabled(preset);
 	unsupported->set_visible(!supported);
+	native->set_disabled(!supported);
+	native->set_pressed_no_signal(HEExportOptions::is_native_enabled(preset));
 	protect->set_disabled(!supported);
 	protect->set_pressed_no_signal(enabled);
 	const String current = enabled ? HEExportOptions::get_key(preset) : String();
@@ -59,6 +61,11 @@ void HEExportPanel::_update() {
 	new_key->set_disabled(!enabled);
 	key_error->set_visible(enabled && !HEExportOptions::is_key_valid(current));
 	updating = false;
+}
+
+void HEExportPanel::_native_toggled(bool p_pressed) {
+	HEExportOptions::set_native_enabled(preset, p_pressed);
+	_update();
 }
 
 void HEExportPanel::_protect_toggled(bool p_pressed) {
@@ -104,7 +111,18 @@ void HEExportPanel::_notification(int p_what) {
 }
 
 HEExportPanel::HEExportPanel() {
-	set_name(TTRC("Protection"));
+	set_name(TTRC("Godot HE"));
+
+	native = memnew(CheckButton);
+	native->set_text(TTRC("Compile Scripts to Native Code"));
+	native->connect(SceneStringName(toggled), callable_mp(this, &HEExportPanel::_native_toggled));
+	add_child(native);
+
+	Label *native_info = memnew(Label);
+	native_info->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
+	native_info->set_custom_minimum_size(Size2(200, 0));
+	native_info->set_text(TTRC("Speeds up the calculations and loops of the scripts, typed code the most. Everything else runs in the virtual machine as usual. Needs a C compiler: Visual Studio, Clang, GCC or Zig."));
+	add_child(native_info);
 
 	protect = memnew(CheckButton);
 	protect->set_text(TTRC("Protect Exported Game"));

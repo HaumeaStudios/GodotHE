@@ -126,6 +126,7 @@ public:
 
 	int run_tests();
 	bool generate_outputs();
+	bool prepare() { return make_tests() && generate_class_index(); }
 
 	GDScriptTestRunner(const String &p_source_dir, bool p_print_filenames = false, bool p_use_binary_tokens = false);
 	~GDScriptTestRunner();

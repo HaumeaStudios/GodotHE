@@ -30,6 +30,7 @@
 
 #include "gdscript_byte_codegen.h"
 
+#include "core/config/project_settings.h"
 #include "core/object/class_db.h"
 
 uint32_t GDScriptByteCodeGenerator::add_parameter(const StringName &p_name, bool p_is_optional, const GDScriptDataType &p_type) {
@@ -411,6 +412,8 @@ GDScriptFunction *GDScriptByteCodeGenerator::write_end() {
 	function->gds_utilities_names = gds_utilities_names;
 #endif
 
+	HEGDScriptNative::function_compiled(function, he_operators);
+
 	ended = true;
 	return function;
 }
@@ -559,6 +562,7 @@ void GDScriptByteCodeGenerator::write_unary_operator(const Address &p_target, Va
 		// Gather specific operator.
 		Variant::ValidatedOperatorEvaluator op_func = Variant::get_validated_operator_evaluator(p_operator, p_left_operand.type.builtin_type, Variant::NIL);
 
+		he_operators.push_back({ int(opcodes.size()), uint8_t(p_operator), uint8_t(p_left_operand.type.builtin_type), uint8_t(Variant::NIL) });
 		append_opcode(GDScriptFunction::OPCODE_OPERATOR_VALIDATED);
 		append(p_left_operand);
 		append(Address());
@@ -616,6 +620,7 @@ void GDScriptByteCodeGenerator::write_binary_operator(const Address &p_target, V
 		// Gather specific operator.
 		Variant::ValidatedOperatorEvaluator op_func = Variant::get_validated_operator_evaluator(p_operator, p_left_operand.type.builtin_type, p_right_operand.type.builtin_type);
 
+		he_operators.push_back({ int(opcodes.size()), uint8_t(p_operator), uint8_t(p_left_operand.type.builtin_type), uint8_t(p_right_operand.type.builtin_type) });
 		append_opcode(GDScriptFunction::OPCODE_OPERATOR_VALIDATED);
 		append(p_left_operand);
 		append(p_right_operand);
@@ -1835,7 +1840,8 @@ void GDScriptByteCodeGenerator::write_breakpoint() {
 }
 
 void GDScriptByteCodeGenerator::write_newline(int p_line) {
-	if (GDScriptLanguage::get_singleton()->should_track_call_stack()) {
+	const bool he_release = HEGDScriptNative::is_release_codegen();
+	if (he_release ? bool(GLOBAL_GET_CACHED(bool, "debug/settings/gdscript/always_track_call_stacks")) : GDScriptLanguage::get_singleton()->should_track_call_stack()) {
 		// Add newline for debugger and stack tracking if enabled in the project settings.
 		append_opcode(GDScriptFunction::OPCODE_LINE);
 		append(p_line);

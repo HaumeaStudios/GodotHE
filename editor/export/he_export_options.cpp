@@ -83,6 +83,21 @@ void HEExportOptions::set_protection_enabled(const Ref<EditorExportPreset> &p_pr
 	_set(p_preset, "protect", p_enabled);
 }
 
+bool HEExportOptions::is_native_enabled(const Ref<EditorExportPreset> &p_preset) {
+	if (!is_protection_supported(p_preset)) {
+		return false;
+	}
+	const String from_env = OS::get_singleton()->get_environment(ENV_NATIVE);
+	if (!from_env.is_empty()) {
+		return from_env == "1";
+	}
+	return _get(p_preset, "native", false);
+}
+
+void HEExportOptions::set_native_enabled(const Ref<EditorExportPreset> &p_preset, bool p_enabled) {
+	_set(p_preset, "native", p_enabled);
+}
+
 bool HEExportOptions::is_key_valid(const String &p_key) {
 	return p_key.length() == HEPackProtection::KEY_SIZE * 2 && p_key.is_valid_hex_number(false);
 }

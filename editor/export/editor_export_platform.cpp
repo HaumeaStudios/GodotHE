@@ -1735,6 +1735,10 @@ Error EditorExportPlatform::export_project_files(const Ref<EditorExportPreset> &
 		}
 	}
 
+	for (Ref<EditorExportPlugin> &plugin : export_plugins) {
+		plugin->_export_files_end();
+	}
+
 	// Add any files that might've been defined during the final steps of the export plugins.
 	err = add_shared_objects_and_extra_files_from_export_plugins();
 	if (err != OK) {

@@ -1185,6 +1185,9 @@ void EditorSettings::_load_defaults(Ref<ConfigFile> p_extra_config) {
 	_initial_set("network/debug/remote_host", "127.0.0.1"); // Hints provided in setup_network
 	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "network/debug/remote_port", 6007, "1,65535,1")
 
+	/* Godot HE Native Scripts */
+	EDITOR_SETTING(Variant::STRING, PROPERTY_HINT_GLOBAL_FILE, "export/he_native/compiler", "", "")
+
 	/* Godot HE MCP Server */
 	EDITOR_SETTING_BASIC(Variant::BOOL, PROPERTY_HINT_NONE, "network/he_mcp/enabled", false, "")
 	EDITOR_SETTING_BASIC(Variant::INT, PROPERTY_HINT_RANGE, "network/he_mcp/port", 8771, "1024,65535,1")

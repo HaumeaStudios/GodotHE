@@ -64,6 +64,8 @@
 #include "editor/export/he_export_options.h"
 #include "editor/translations/editor_translation_parser.h"
 
+#include "modules/gdscript/editor/he_native_export_plugin.h"
+
 #ifndef GDSCRIPT_NO_LSP
 #include "core/config/engine.h"
 #endif
@@ -130,6 +132,10 @@ static void _editor_init() {
 	gd_export.instantiate();
 	EditorExport::get_singleton()->add_export_plugin(gd_export);
 
+	Ref<HENativeExportPlugin> native_export;
+	native_export.instantiate();
+	EditorExport::get_singleton()->add_export_plugin(native_export);
+
 #ifdef TOOLS_ENABLED
 	Ref<GDScriptSyntaxHighlighter> gdscript_syntax_highlighter;
 	gdscript_syntax_highlighter.instantiate();
@@ -187,6 +193,7 @@ void uninitialize_gdscript_module(ModuleInitializationLevel p_level) {
 
 		memdelete(gdscript_cache);
 		memdelete(script_language_gd);
+		HEGDScriptNative::finish();
 
 		ResourceLoader::remove_resource_format_loader(resource_loader_gd);
 		resource_loader_gd.unref();

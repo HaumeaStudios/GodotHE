@@ -155,6 +155,9 @@
 
 #ifdef MODULE_GDSCRIPT_ENABLED
 #include "modules/gdscript/gdscript.h"
+#ifdef TOOLS_ENABLED
+#include "modules/gdscript/editor/he_native_compiler.h"
+#endif // TOOLS_ENABLED
 #if defined(TOOLS_ENABLED) && !defined(GDSCRIPT_NO_LSP)
 #include "modules/gdscript/language_server/gdscript_language_server.h"
 #endif // TOOLS_ENABLED && !GDSCRIPT_NO_LSP
@@ -1729,6 +1732,19 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 				quit_after = 1;
 			} else {
 				OS::get_singleton()->print("Missing relative or absolute path to project for --gdscript-docs, aborting.\n");
+				goto error;
+			}
+		} else if (arg == "--he-compile-gdscript") {
+			if (N) {
+				// Will be handled in start().
+				cmdline_tool = true;
+				audio_driver = NULL_AUDIO_DRIVER;
+				display_driver = NULL_DISPLAY_DRIVER;
+				main_args.push_back(arg);
+				main_args.push_back(N->get());
+				N = N->next();
+			} else {
+				OS::get_singleton()->print("Missing request file for --he-compile-gdscript, aborting.\n");
 				goto error;
 			}
 #endif // MODULE_GDSCRIPT_ENABLED
@@ -4119,6 +4135,7 @@ int Main::start() {
 	bool export_patch = false;
 #ifdef MODULE_GDSCRIPT_ENABLED
 	String gdscript_docs_path;
+	String he_compile_request;
 #endif
 #ifndef DISABLE_DEPRECATED
 	bool converting_project = false;
@@ -4215,6 +4232,8 @@ int Main::start() {
 #ifdef MODULE_GDSCRIPT_ENABLED
 			} else if (E->get() == "--gdscript-docs") {
 				gdscript_docs_path = E->next()->get();
+			} else if (E->get() == "--he-compile-gdscript") {
+				he_compile_request = E->next()->get();
 #endif
 			} else if (E->get() == "--export-release") {
 				ERR_FAIL_COND_V_MSG(!editor && !found_project, EXIT_FAILURE, "Please provide a valid project path when exporting, aborting.");
@@ -4400,6 +4419,12 @@ int Main::start() {
 		return ret ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 #endif // DISABLE_DEPRECATED
+
+#ifdef MODULE_GDSCRIPT_ENABLED
+	if (!he_compile_request.is_empty()) {
+		return HENativeCompiler::run_request(he_compile_request);
+	}
+#endif // MODULE_GDSCRIPT_ENABLED
 
 #endif // TOOLS_ENABLED
 

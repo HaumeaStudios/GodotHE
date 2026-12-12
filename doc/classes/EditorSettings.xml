@@ -813,6 +813,9 @@
 		<member name="editors/visual_editors/visual_shader/port_preview_size" type="int" setter="" getter="">
 			The size to use for port previews in the visual shader uniforms (toggled by clicking the "eye" icon next to an output). The value is defined in pixels at 100% zoom, and will scale with zoom automatically.
 		</member>
+		<member name="export/he_native/compiler" type="String" setter="" getter="">
+			Path to the C compiler used to export scripts as native code: Clang, GCC, Zig or the [code]vcvarsall.bat[/code] of Visual Studio. If empty, an installed one is used. Godot HE only.
+		</member>
 		<member name="export/ssh/scp" type="String" setter="" getter="">
 			Path to the SCP (secure copy) executable (used for remote deploy to desktop platforms). If left empty, the editor will attempt to run [code]scp[/code] from [code]PATH[/code].
 			[b]Note:[/b] SCP is not the same as SFTP. Specifying the SFTP executable here will not work.

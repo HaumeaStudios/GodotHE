@@ -46,6 +46,7 @@ class HEExportPanel : public VBoxContainer {
 	Ref<EditorExportPreset> preset;
 	bool updating = false;
 
+	CheckButton *native = nullptr;
 	CheckButton *protect = nullptr;
 	LineEdit *key = nullptr;
 	Button *show_key = nullptr;
@@ -55,6 +56,7 @@ class HEExportPanel : public VBoxContainer {
 	ConfirmationDialog *new_key_dialog = nullptr;
 
 	void _update();
+	void _native_toggled(bool p_pressed);
 	void _protect_toggled(bool p_pressed);
 	void _key_changed(const String &p_key);
 	void _show_key_toggled(bool p_pressed);

@@ -1,0 +1,166 @@
+/**************************************************************************/
+/*  test_he_native.h                                                      */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#ifdef TOOLS_ENABLED
+
+#include "../editor/he_native_compiler.h"
+#include "../gdscript.h"
+#include "../gdscript_analyzer.h"
+#include "../gdscript_compiler.h"
+#include "../gdscript_parser.h"
+#include "gdscript_test_runner.h"
+
+#include "core/config/engine.h"
+#include "core/config/project_settings.h"
+#include "core/io/dir_access.h"
+#include "core/io/file_access.h"
+#include "core/os/os.h"
+#include "tests/test_macros.h"
+
+namespace TestHENative {
+
+static void compile_directory(const String &p_dir) {
+	Ref<DirAccess> dir = DirAccess::open(p_dir);
+	ERR_FAIL_COND(dir.is_null());
+	for (const String &name : dir->get_directories()) {
+		if (name != "completion" && name != "lsp" && name != "errors") {
+			compile_directory(p_dir.path_join(name));
+		}
+	}
+	for (const String &name : dir->get_files()) {
+		if (!name.has_extension("gd") || name.ends_with(".notest.gd")) {
+			continue;
+		}
+		const String path = p_dir.path_join(name);
+		Ref<GDScript> script;
+		script.instantiate();
+		script->set_path(path);
+		script->set_source_code(FileAccess::get_file_as_string(path));
+		GDScriptParser parser;
+		if (parser.parse(script->get_source_code(), path, false) != OK) {
+			continue;
+		}
+		GDScriptAnalyzer analyzer(&parser);
+		if (analyzer.analyze() != OK) {
+			continue;
+		}
+		GDScriptCompiler compiler;
+		compiler.compile(&parser, script.ptr(), false);
+	}
+}
+
+static String get_platform() {
+#if defined(WINDOWS_ENABLED)
+	return "windows";
+#elif defined(MACOS_ENABLED)
+	return "macos";
+#elif defined(LINUXBSD_ENABLED)
+	return "linux";
+#else
+	return String();
+#endif
+}
+
+// Builds a library with the functions of every test script. `gdscript-he-native-build <output>`.
+static int build_test_library() {
+	const List<String> &arguments = OS::get_singleton()->get_cmdline_args();
+	ERR_FAIL_COND_V(arguments.is_empty(), EXIT_FAILURE);
+
+	HENativeCompiler compiler;
+	{
+		GDScriptTests::GDScriptTestRunner runner("modules/gdscript/tests/scripts", false, false);
+		ERR_FAIL_COND_V(!runner.prepare(), EXIT_FAILURE);
+		compiler.begin(HashSet<String>(), false, 1);
+		ERR_PRINT_OFF;
+		compile_directory(ProjectSettings::get_singleton()->globalize_path("res://").simplify_path());
+		ERR_PRINT_ON;
+		compiler.end();
+	}
+
+	HENativeCompiler::Options options;
+	options.platform = get_platform();
+	options.architecture = Engine::get_singleton()->get_architecture_name();
+	options.output = arguments.back()->get();
+	String error;
+	const Error err = compiler.build(options, error);
+	ERR_FAIL_COND_V_MSG(err != OK, EXIT_FAILURE, error);
+	const HENativeCompiler::Statistics &statistics = compiler.get_statistics();
+	OS::get_singleton()->print("%s\n", vformat("%d of %d functions have native code (%d of %d instructions).", statistics.native_functions, statistics.functions, statistics.native_instructions, statistics.instructions).utf8().get_data());
+	return EXIT_SUCCESS;
+}
+
+REGISTER_TEST_COMMAND("gdscript-he-native-build", &build_test_library);
+
+static int run_child(const List<String> &p_arguments, String &r_output) {
+	int exit_code = -1;
+	r_output = String();
+	const Error err = OS::get_singleton()->execute(OS::get_singleton()->get_executable_path(), p_arguments, &r_output, &exit_code, true);
+	return err == OK ? exit_code : -1;
+}
+
+// The output of every GDScript test has to be the same with native code.
+// In other processes, since the GDScript cache can't be used again after its cleanup.
+TEST_CASE("[Modules][GDScript] Native code behaves like the virtual machine") {
+	const String architecture = Engine::get_singleton()->get_architecture_name();
+	if (!HENativeCompiler::is_target_supported(get_platform(), architecture) || HENativeCompiler::find_compiler(get_platform(), architecture).is_empty()) {
+		MESSAGE("No C compiler available, skipping.");
+		return;
+	}
+
+	// Not in the folder for tests, which every process cleans when it starts.
+	const String library = OS::get_singleton()->get_temp_path().path_join(vformat("he_native_test_%d.library", OS::get_singleton()->get_process_id()));
+	List<String> arguments;
+	arguments.push_back("--test");
+	arguments.push_back("gdscript-he-native-build");
+	arguments.push_back(library);
+	String output;
+	const int build_code = run_child(arguments, output);
+	INFO(output);
+	REQUIRE(build_code == EXIT_SUCCESS);
+	MESSAGE(output.strip_edges());
+
+	OS::get_singleton()->set_environment(HEGDScriptNative::ENV_TEST_LIBRARY, library);
+	arguments.clear();
+	arguments.push_back("--test");
+	arguments.push_back("--test-case=*Script compilation and runtime*");
+	const int run_code = run_child(arguments, output);
+	OS::get_singleton()->unset_environment(HEGDScriptNative::ENV_TEST_LIBRARY);
+	DirAccess::remove_absolute(library);
+	INFO(output);
+	CHECK(run_code == EXIT_SUCCESS);
+	CHECK(output.contains("Native functions used: "));
+	CHECK(output.get_slice("Native functions used: ", 1).to_int() > 500);
+}
+
+} // namespace TestHENative
+
+#endif // TOOLS_ENABLED
