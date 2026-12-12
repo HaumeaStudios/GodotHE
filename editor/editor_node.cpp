@@ -224,6 +224,7 @@
 #include "editor/gui/touch_actions_panel.h"
 #else
 #include "editor/export/android_sdk_manager.h"
+#include "editor/git/he_git_dock.h"
 #include "editor/mcp/he_mcp_dock.h"
 #endif // ANDROID_ENABLED
 
@@ -9537,7 +9538,7 @@ EditorNode::EditorNode() {
 	log = memnew(EditorLog);
 	editor_dock_manager->add_dock(log);
 	editor_dock_manager->add_dock(memnew(EditorPlaceholderDock("Cmd", "Terminal")));
-	editor_dock_manager->add_dock(memnew(EditorPlaceholderDock("Source Control", "VcsBranches")));
+	editor_dock_manager->add_dock(memnew(HEGitDock));
 	editor_dock_manager->add_dock(memnew(EditorPlaceholderDock("Tests", "StatusSuccess")));
 	editor_dock_manager->add_dock(memnew(HEMCPDock));
 
