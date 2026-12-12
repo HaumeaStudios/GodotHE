@@ -224,6 +224,7 @@
 #include "editor/gui/touch_actions_panel.h"
 #else
 #include "editor/export/android_sdk_manager.h"
+#include "editor/mcp/he_mcp_dock.h"
 #endif // ANDROID_ENABLED
 
 #include "modules/modules_enabled.gen.h" // For gdscript, mono.
@@ -9538,7 +9539,7 @@ EditorNode::EditorNode() {
 	editor_dock_manager->add_dock(memnew(EditorPlaceholderDock("Cmd", "Terminal")));
 	editor_dock_manager->add_dock(memnew(EditorPlaceholderDock("Source Control", "VcsBranches")));
 	editor_dock_manager->add_dock(memnew(EditorPlaceholderDock("Tests", "StatusSuccess")));
-	editor_dock_manager->add_dock(memnew(EditorPlaceholderDock("MCP", "ExternalLink")));
+	editor_dock_manager->add_dock(memnew(HEMCPDock));
 
 	center_split->connect(SceneStringName(resized), callable_mp(this, &EditorNode::_vp_resized));
 

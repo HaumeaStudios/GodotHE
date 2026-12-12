@@ -1352,6 +1352,15 @@
 		<member name="network/debug/remote_port" type="int" setter="" getter="">
 			The port to listen to when starting the remote debugger. Godot will try to use port numbers above the configured number if the configured number is already taken by another application.
 		</member>
+		<member name="network/he_mcp/access" type="int" setter="" getter="">
+			What AI assistants connected to the MCP server can do. "Read Only" hides the tools that change or run the project. Godot HE only.
+		</member>
+		<member name="network/he_mcp/enabled" type="bool" setter="" getter="">
+			If [code]true[/code], the editor runs a Model Context Protocol server, so AI assistants on this computer can work with it. It only accepts local connections that have the private token of the user. Godot HE only.
+		</member>
+		<member name="network/he_mcp/port" type="int" setter="" getter="">
+			The port of the MCP server. If another editor uses it, the next free one is taken. Godot HE only.
+		</member>
 		<member name="network/http_proxy/host" type="String" setter="" getter="">
 			The host to use to contact the HTTP and HTTPS proxy in the editor (for the asset store and export template downloads). See also [member network/http_proxy/port].
 			[b]Note:[/b] Godot currently doesn't automatically use system proxy settings, so you have to enter them manually here if needed.
