@@ -334,6 +334,7 @@ void HEMCPServer::_handle_message(Client &r_client, const Dictionary &p_message)
 		Ref<HEMCPCall> call;
 		call.instantiate();
 		call->tool = name;
+		call->read_only = access == HEMCPTools::ACCESS_READ_ONLY;
 		if (arguments.get_type() == Variant::DICTIONARY) {
 			call->arguments = arguments;
 		}

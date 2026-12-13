@@ -128,6 +128,7 @@
 #include "editor/file_system/editor_paths.h"
 #include "editor/gui/editor_splash.h"
 #include "editor/gui/progress_dialog.h"
+#include "editor/mcp/he_mcp_game.h"
 #include "editor/project_manager/project_manager.h"
 #include "editor/register_editor_types.h"
 #include "editor/settings/editor_settings.h"
@@ -4921,6 +4922,10 @@ int Main::start() {
 			}
 #endif // TOOLS_ENABLED
 
+#ifdef TOOLS_ENABLED
+			HEMCPGame::create(sml);
+#endif // TOOLS_ENABLED
+
 			if (!game_path.is_empty()) {
 				Node *scene = nullptr;
 				Ref<PackedScene> scenedata = ResourceLoader::load(local_game_path);
@@ -5430,6 +5435,9 @@ void Main::cleanup(bool p_force) {
 	// Flush before uninitializing the scene, but delete the MessageQueue as late as possible.
 	message_queue->flush();
 
+#ifdef TOOLS_ENABLED
+	HEMCPGame::destroy();
+#endif // TOOLS_ENABLED
 	OS::get_singleton()->delete_main_loop();
 
 	OS::get_singleton()->_cmdline.clear();

@@ -46,6 +46,7 @@
 #include "core/os/os.h"
 #include "core/variant/variant_parser.h"
 #include "editor/debugger/editor_debugger_node.h"
+#include "editor/debugger/editor_debugger_plugin.h"
 #include "editor/debugger/script_editor_debugger.h"
 #include "editor/doc/doc_tools.h"
 #include "editor/doc/editor_help.h"
@@ -55,6 +56,7 @@
 #include "editor/editor_node.h"
 #include "editor/editor_undo_redo_manager.h"
 #include "editor/file_system/editor_file_system.h"
+#include "editor/mcp/he_mcp_ops.h"
 #include "editor/run/editor_run_bar.h"
 #include "editor/script/script_editor_plugin.h"
 #include "scene/debugger/scene_debugger_object.h"
@@ -210,8 +212,80 @@ bool HEMCPTools::_convert_property(Object *p_object, const String &p_property, c
 		return false;
 	}
 
+	return _convert_value(*info, p_value, r_value, r_error);
+}
+
+bool HEMCPTools::_convert_value(const PropertyInfo &p_info, const Variant &p_value, Variant &r_value, String &r_error) const {
+	const PropertyInfo *info = &p_info;
+	const String &p_property = p_info.name;
 	r_value = p_value;
 	const Variant::Type type = info->type;
+
+	if ((type == Variant::INT || type == Variant::STRING || type == Variant::STRING_NAME) && p_value.is_string() && (info->hint == PROPERTY_HINT_ENUM || info->hint == PROPERTY_HINT_FLAGS) && !String(p_value).is_valid_int()) {
+		// Enums also take the name shown in the inspector.
+		const auto simplify = [](const String &p_name) { return p_name.to_lower().remove_chars(" _-"); };
+		int64_t next = 0;
+		PackedStringArray names;
+		for (const String &item : info->hint_string.split(",")) {
+			const String name = item.get_slicec(':', 0);
+			if (item.contains_char(':')) {
+				next = item.get_slicec(':', 1).to_int();
+			}
+			if (simplify(name) == simplify(p_value)) {
+				r_value = type == Variant::INT ? Variant(info->hint == PROPERTY_HINT_FLAGS && !item.contains_char(':') ? int64_t(1) << next : next) : Variant(name);
+				return true;
+			}
+			names.push_back(name);
+			next++;
+		}
+		if (type == Variant::INT) {
+			r_error = vformat("\"%s\" must be one of: %s.", p_property, String(", ").join(names));
+			return false;
+		}
+	}
+	if (type == Variant::ARRAY && p_value.get_type() == Variant::ARRAY && info->hint == PROPERTY_HINT_ARRAY_TYPE && info->hint_string.contains_char(':')) {
+		// Such as "24/17:Texture2D": the type, the hint and its text.
+		const String element = info->hint_string.get_slicec(':', 0);
+		PropertyInfo item_info;
+		item_info.name = p_property;
+		item_info.type = Variant::Type(CLAMP(element.get_slicec('/', 0).to_int(), 0, int(Variant::VARIANT_MAX) - 1));
+		item_info.hint = PropertyHint(element.get_slicec('/', 1).to_int());
+		item_info.hint_string = info->hint_string.substr(element.length() + 1);
+		Array items;
+		for (const Variant &item : Array(p_value)) {
+			Variant converted;
+			if (!_convert_value(item_info, item, converted, r_error)) {
+				return false;
+			}
+			items.push_back(converted);
+		}
+		r_value = items;
+		return true;
+	}
+	if (p_value.get_type() == Variant::DICTIONARY && type != Variant::DICTIONARY && type != Variant::OBJECT && type != Variant::NIL) {
+		// {"x": 1, "y": 2} is accepted for the math types.
+		Array numbers;
+		const Dictionary fields = p_value;
+		for (const char *key : { "x", "y", "z", "w", "r", "g", "b", "a" }) {
+			if (fields.has(key)) {
+				numbers.push_back(fields[key]);
+			}
+		}
+		for (const char *key : { "position", "size" }) {
+			if (fields.has(key)) {
+				if (fields[key].get_type() == Variant::DICTIONARY) {
+					numbers.append_array(Dictionary(fields[key]).values());
+				} else {
+					numbers.append_array(fields[key]);
+				}
+			}
+		}
+		if (numbers.size() != fields.size() && !fields.has("size")) {
+			r_error = vformat("\"%s\" expects a value of type %s.", p_property, Variant::get_type_name(type));
+			return false;
+		}
+		return _convert_value(p_info, numbers, r_value, r_error);
+	}
 
 	if (type == Variant::OBJECT) {
 		if (p_value.get_type() == Variant::NIL) {
@@ -239,14 +313,40 @@ bool HEMCPTools::_convert_property(Object *p_object, const String &p_property, c
 				r_error = vformat("The resource \"%s\" could not be loaded.", text);
 				return false;
 			}
+		} else if (p_value.get_type() == Variant::OBJECT) {
+			resource = p_value; // Made by another operation.
+			if (resource.is_null()) {
+				r_error = vformat("\"%s\" expects a resource.", p_property);
+				return false;
+			}
 		} else if (p_value.get_type() == Variant::DICTIONARY) {
 			Dictionary description = p_value;
 			const StringName class_name = description.get("class", String());
-			if (!ClassDB::class_exists(class_name) || !ClassDB::is_parent_class(class_name, SNAME("Resource")) || !ClassDB::can_instantiate(class_name)) {
+			if (ScriptServer::is_global_class(class_name)) {
+				const Ref<Script> script = ResourceLoader::load(ScriptServer::get_global_class_path(class_name));
+				const StringName base = ScriptServer::get_global_class_native_base(class_name);
+				if (script.is_valid() && ClassDB::is_parent_class(base, SNAME("Resource")) && ClassDB::can_instantiate(base)) {
+					resource = Ref<Resource>(Object::cast_to<Resource>(ClassDB::instantiate(base)));
+					resource->set_script(script);
+				}
+			} else if (!ClassDB::class_exists(class_name) || !ClassDB::is_parent_class(class_name, SNAME("Resource")) || !ClassDB::can_instantiate(class_name)) {
+				resource.unref();
+			} else {
+				resource = Ref<Resource>(Object::cast_to<Resource>(ClassDB::instantiate(class_name)));
+			}
+			if (resource.is_null()) {
 				r_error = vformat("\"%s\" is not a resource class that can be created.", class_name);
 				return false;
 			}
-			resource = Ref<Resource>(Object::cast_to<Resource>(ClassDB::instantiate(class_name)));
+			// The values can also be apart, in "properties".
+			bool separate = false;
+			resource->get("properties", &separate);
+			if (!separate && description.get("properties", Variant()).get_type() == Variant::DICTIONARY) {
+				const Dictionary properties = description["properties"];
+				description = description.duplicate();
+				description.erase("properties");
+				description.merge(properties, true);
+			}
 			for (const KeyValue<Variant, Variant> &kv : description) {
 				if (String(kv.key) == "class") {
 					continue;
@@ -277,18 +377,44 @@ bool HEMCPTools::_convert_property(Object *p_object, const String &p_property, c
 		return true;
 	}
 
-	if (type == Variant::NIL || p_value.get_type() == type) {
+	if (type == Variant::NIL) {
+		// Without a known type, only what can't be a normal text is converted.
+		if (p_value.is_string() && (String(p_value).begins_with("Vector") || String(p_value).begins_with("Color(") || String(p_value).begins_with("Transform") || String(p_value).begins_with("Quaternion("))) {
+			Variant parsed;
+			if (parse_variant(p_value, parsed)) {
+				r_value = parsed;
+			}
+		}
+		return true;
+	}
+	if (p_value.get_type() == type) {
 		return true;
 	}
 	if (p_value.is_string() && type != Variant::STRING && type != Variant::STRING_NAME && type != Variant::NODE_PATH) {
 		Variant parsed;
 		if (type == Variant::COLOR && Color::html_is_valid(p_value)) {
 			parsed = Color::html(p_value);
+		} else if (type == Variant::COLOR && Color::find_named_color(p_value) >= 0) {
+			parsed = Color::named(p_value);
 		} else if (!parse_variant(p_value, parsed)) {
 			r_error = vformat("\"%s\" expects a value of type %s, for example written as in GDScript.", p_property, Variant::get_type_name(type));
 			return false;
 		}
 		r_value = parsed;
+	} else if (p_value.get_type() == Variant::ARRAY && type >= Variant::PACKED_BYTE_ARRAY && type < Variant::VARIANT_MAX) {
+		static const Variant::Type element_types[] = { Variant::INT, Variant::INT, Variant::INT, Variant::FLOAT, Variant::FLOAT, Variant::STRING, Variant::VECTOR2, Variant::VECTOR3, Variant::COLOR, Variant::VECTOR4 };
+		static_assert(std_size(element_types) == Variant::VARIANT_MAX - Variant::PACKED_BYTE_ARRAY);
+		const Variant::Type element_type = element_types[type - Variant::PACKED_BYTE_ARRAY];
+		Array items;
+		for (const Variant &item : Array(p_value)) {
+			Variant converted;
+			// The conversion of the engine turns what it doesn't understand into zeros.
+			if (!_convert_value(PropertyInfo(element_type, p_property), item, converted, r_error)) {
+				return false;
+			}
+			items.push_back(converted);
+		}
+		r_value = items;
 	} else if (p_value.get_type() == Variant::ARRAY && type < Variant::OBJECT) {
 		// [1, 2, 3] is accepted for the math types.
 		String numbers;
@@ -452,6 +578,7 @@ void HEMCPTools::_session_started() {
 	break_active = false;
 	stack_frames.clear();
 	stack_variables.clear();
+	replies.clear();
 }
 
 void HEMCPTools::_session_stopped() {
@@ -502,6 +629,8 @@ void HEMCPTools::_debug_data(const String &p_message, const Array &p_data) {
 			item["value"] = to_json(variable.value);
 			stack_variables.push_back(item);
 		}
+	} else if (p_message == "he_mcp:reply" && p_data.size() == 3) {
+		replies[p_data[0]] = Array{ p_data[1], p_data[2] };
 	} else if (p_message == "scene:scene_tree") {
 		tree_updates++;
 	} else if (p_message == "scene:inspect_objects") {
@@ -1207,6 +1336,7 @@ void HEMCPTools::_scene_new(const Ref<HEMCPCall> &p_call) {
 		p_call->fail(vformat("\"%s\" could not be saved.", path));
 		return;
 	}
+	EditorNode::get_editor_data().set_scene_path(EditorNode::get_editor_data().get_edited_scene(), path);
 	p_call->finish(vformat("Created %s and opened it.", path));
 }
 
@@ -1221,6 +1351,7 @@ void HEMCPTools::_scene_save(const Ref<HEMCPCall> &p_call) {
 		p_call->fail("The scene was never saved. Create scenes with scene_new.");
 		return;
 	}
+	HEMCPOps::stop_previews(this);
 	EditorInterface::get_singleton()->save_scene();
 	if (EditorInterface::get_singleton()->get_unsaved_scenes().has(path)) {
 		p_call->fail(vformat("%s could not be saved. The logs may have the reason.", path));
@@ -1478,20 +1609,16 @@ void HEMCPTools::_signal_connect(const Ref<HEMCPCall> &p_call) {
 }
 
 void HEMCPTools::_undo(const Ref<HEMCPCall> &p_call) {
-	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
-	const int history = EditorNode::get_editor_data().get_current_edited_scene_history_id();
-	if (!undo_redo->has_history(history) || !undo_redo->undo_history(history)) {
-		p_call->fail("There is nothing to undo in this scene.");
+	if (!EditorUndoRedoManager::get_singleton()->undo()) {
+		p_call->fail("There is nothing to undo.");
 		return;
 	}
 	p_call->finish("Undone.");
 }
 
 void HEMCPTools::_redo(const Ref<HEMCPCall> &p_call) {
-	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
-	const int history = EditorNode::get_editor_data().get_current_edited_scene_history_id();
-	if (!undo_redo->has_history(history) || !undo_redo->redo_history(history)) {
-		p_call->fail("There is nothing to redo in this scene.");
+	if (!EditorUndoRedoManager::get_singleton()->redo()) {
+		p_call->fail("There is nothing to redo.");
 		return;
 	}
 	p_call->finish("Redone.");
@@ -1719,6 +1846,69 @@ void HEMCPTools::_debug_control(const Ref<HEMCPCall> &p_call) {
 
 // Registration.
 
+Dictionary HEMCPTools::_type_schema(const String &p_type) {
+	Dictionary schema;
+	if (p_type == "any") {
+		return schema;
+	}
+	const bool list = p_type == "array" || p_type == "objects" || p_type == "values";
+	schema["type"] = list ? String("array") : p_type;
+	if (list) {
+		Dictionary items;
+		if (p_type != "values") {
+			items["type"] = p_type == "array" ? "string" : "object";
+		}
+		schema["items"] = items;
+	}
+	return schema;
+}
+
+bool HEMCPTools::_is_type(const String &p_type, const Variant &p_value) {
+	const Variant::Type given = p_value.get_type();
+	if (p_type == "objects") {
+		if (given != Variant::ARRAY) {
+			return false;
+		}
+		for (const Variant &item : Array(p_value)) {
+			if (item.get_type() != Variant::DICTIONARY) {
+				return false;
+			}
+		}
+		return true;
+	}
+	return p_type == "any" || (p_type == "string" && given == Variant::STRING) || (p_type == "boolean" && given == Variant::BOOL) ||
+			((p_type == "integer" || p_type == "number") && p_value.is_num()) || (p_type == "object" && given == Variant::DICTIONARY) ||
+			((p_type == "array" || p_type == "values") && given == Variant::ARRAY);
+}
+
+void HEMCPTools::_add_group(const String &p_name, const String &p_description) {
+	Tool tool;
+	tool.access = ACCESS_FULL;
+	tool.description = p_description;
+	tools[p_name] = tool;
+	tool_order.push_back(p_name);
+}
+
+void HEMCPTools::_add_operation(const String &p_group, const String &p_name, Access p_access, const String &p_params, const String &p_description, OperationFunc p_start, OperationFunc p_poll) {
+	// The parameters are written as "name:type", with "!" at the end when they are required.
+	Operation operation;
+	operation.start = p_start;
+	operation.poll = p_poll;
+	operation.access = p_access;
+	operation.description = p_description;
+	for (const String &definition : p_params.split(" ", false)) {
+		Param param;
+		param.name = definition.get_slicec(':', 0);
+		param.type = definition.get_slicec(':', 1).trim_suffix("!");
+		param.required = definition.ends_with("!");
+		operation.params.push_back(param);
+	}
+	Tool &tool = tools[p_group];
+	tool.access = MIN(tool.access, p_access);
+	tool.operations[p_name] = operation;
+	tool.operation_order.push_back(p_name);
+}
+
 void HEMCPTools::_add_tool(const String &p_name, Access p_access, ToolFunc p_start, ToolFunc p_poll, const String &p_description, const Array &p_params) {
 	// Parameters are written as "name:type" or "name:type!" when required, each followed by its description.
 	Dictionary properties;
@@ -1727,15 +1917,7 @@ void HEMCPTools::_add_tool(const String &p_name, Access p_access, ToolFunc p_sta
 		const String definition = p_params[i];
 		const String name = definition.get_slicec(':', 0);
 		const String type = definition.get_slicec(':', 1).trim_suffix("!");
-		Dictionary property;
-		if (type != "any") {
-			property["type"] = type;
-		}
-		if (type == "array") {
-			Dictionary items;
-			items["type"] = "string";
-			property["items"] = items;
-		}
+		Dictionary property = _type_schema(type);
 		property["description"] = p_params[i + 1];
 		properties[name] = property;
 		if (definition.ends_with("!")) {
@@ -1764,13 +1946,44 @@ Array HEMCPTools::list_tools(Access p_access) const {
 		if (tool.access > p_access) {
 			continue;
 		}
+		String description = tool.description;
+		Dictionary schema = tool.schema;
+		bool only_reads = tool.access == ACCESS_READ_ONLY;
+		if (!tool.operations.is_empty()) {
+			Array names;
+			description += "\n\nOperations, \"?\" marks what is optional:";
+			for (const String &operation_name : tool.operation_order) {
+				const Operation &operation = tool.operations[operation_name];
+				if (operation.access > p_access) {
+					continue;
+				}
+				only_reads = only_reads && operation.access == ACCESS_READ_ONLY;
+				names.push_back(operation_name);
+				PackedStringArray params;
+				for (const Param &param : operation.params) {
+					params.push_back(param.name + (param.required ? "" : "?") + ": " + param.type);
+				}
+				description += vformat("\n- %s(%s): %s", operation_name, String(", ").join(params), operation.description);
+			}
+			Dictionary op = _type_schema("string");
+			op["enum"] = names;
+			Dictionary params = _type_schema("object");
+			params["description"] = "Parameters of the operation.";
+			Dictionary properties;
+			properties["op"] = op;
+			properties["params"] = params;
+			schema = _type_schema("object");
+			schema["properties"] = properties;
+			schema["required"] = Array{ "op" };
+			schema["additionalProperties"] = false;
+		}
 		Dictionary annotations;
-		annotations["readOnlyHint"] = tool.access == ACCESS_READ_ONLY;
+		annotations["readOnlyHint"] = only_reads;
 		annotations["openWorldHint"] = false;
 		Dictionary item;
 		item["name"] = name;
-		item["description"] = tool.description;
-		item["inputSchema"] = tool.schema;
+		item["description"] = description;
+		item["inputSchema"] = schema;
 		item["annotations"] = annotations;
 		list.push_back(item);
 	}
@@ -1784,6 +1997,61 @@ void HEMCPTools::start(const Ref<HEMCPCall> &p_call) {
 		return;
 	}
 	const Tool &tool = *tool_ptr;
+	if (!tool.operations.is_empty()) {
+		const String name = p_call->arguments.get("op", String());
+		const Operation *operation = tool.operations.getptr(name);
+		if (!operation) {
+			p_call->fail(vformat("\"op\" must be one of: %s.", String(", ").join(tool.operation_order)));
+			return;
+		}
+		if (operation->access == ACCESS_FULL && p_call->read_only) {
+			p_call->fail("The user only allows reading. The access can be changed in the MCP panel of the editor.");
+			return;
+		}
+		if (operation->poll && p_call->in_batch) {
+			p_call->fail(vformat("%s.%s takes time, so it can't be in a batch.", p_call->tool, name));
+			return;
+		}
+		// Parameters next to "op" are also accepted.
+		Dictionary arguments = p_call->arguments.duplicate();
+		arguments.erase("op");
+		if (arguments.has("params")) {
+			if (arguments["params"].get_type() != Variant::DICTIONARY) {
+				p_call->fail("\"params\" must be an object.");
+				return;
+			}
+			const Dictionary params = arguments["params"];
+			arguments.erase("params");
+			arguments.merge(params, true);
+		}
+		HashSet<String> known;
+		for (const Param &param : operation->params) {
+			known.insert(param.name);
+			if (!arguments.has(param.name)) {
+				if (param.required) {
+					p_call->fail(vformat("The parameter \"%s\" is required.", param.name));
+					return;
+				}
+			} else if (!_is_type(param.type, arguments[param.name])) {
+				p_call->fail(vformat("The parameter \"%s\" must be of type %s.", param.name, param.type));
+				return;
+			}
+		}
+		for (const KeyValue<Variant, Variant> &kv : arguments) {
+			if (!known.has(kv.key)) {
+				p_call->fail(vformat("%s.%s has no parameter \"%s\".", p_call->tool, name, kv.key));
+				return;
+			}
+		}
+		p_call->operation = name;
+		p_call->arguments = arguments;
+		operation->start(this, p_call);
+		return;
+	}
+	if (tool.poll && p_call->in_batch) {
+		p_call->fail(vformat("%s takes time, so it can't be in a batch.", p_call->tool));
+		return;
+	}
 	const Dictionary properties = tool.schema["properties"];
 	for (const KeyValue<Variant, Variant> &kv : p_call->arguments) {
 		if (!properties.has(kv.key)) {
@@ -1791,9 +2059,7 @@ void HEMCPTools::start(const Ref<HEMCPCall> &p_call) {
 			return;
 		}
 		const String type = Dictionary(properties[kv.key]).get("type", "any");
-		const Variant::Type given = kv.value.get_type();
-		const bool valid = type == "any" || (type == "string" && given == Variant::STRING) || (type == "boolean" && given == Variant::BOOL) ||
-				(type == "integer" && kv.value.is_num()) || (type == "object" && given == Variant::DICTIONARY) || (type == "array" && given == Variant::ARRAY);
+		const bool valid = _is_type(type, kv.value);
 		if (!valid) {
 			p_call->fail(vformat("The argument \"%s\" must be of type %s.", kv.key, type));
 			return;
@@ -1810,6 +2076,14 @@ void HEMCPTools::start(const Ref<HEMCPCall> &p_call) {
 
 void HEMCPTools::poll(const Ref<HEMCPCall> &p_call) {
 	const Tool *tool_ptr = tools.getptr(p_call->tool);
+	const Operation *operation = tool_ptr ? tool_ptr->operations.getptr(p_call->operation) : nullptr;
+	if (operation && operation->poll) {
+		operation->poll(this, p_call);
+		if (!p_call->done && OS::get_singleton()->get_ticks_msec() > p_call->deadline) {
+			p_call->fail("It did not finish in time.");
+		}
+		return;
+	}
 	if (!tool_ptr || !tool_ptr->poll) {
 		// A tool without a poll function should already be done; clear it instead of spinning.
 		p_call->fail("This tool does not wait for a result.");
@@ -1821,7 +2095,79 @@ void HEMCPTools::poll(const Ref<HEMCPCall> &p_call) {
 	}
 }
 
+Node *HEMCPOps::instantiate(Call p_call, const String &p_class) {
+	return ::create_node(p_call, p_class);
+}
+
+ScriptEditorDebugger *HEMCPOps::get_debugger() {
+	return ::get_debugger();
+}
+
+bool HEMCPOps::require_game(Call p_call) {
+	return ::require_game(p_call);
+}
+
+void HEMCPTools::_batch(const Ref<HEMCPCall> &p_call) {
+	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
+	const int history = EditorNode::get_editor_data().get_current_edited_scene_history_id();
+	HashMap<int, uint64_t> versions;
+	for (const int id : { int(EditorUndoRedoManager::GLOBAL_HISTORY), history }) {
+		versions[id] = undo_redo->get_or_create_history(id).undo_redo->get_version();
+	}
+	Array results;
+	int index = 0;
+	for (const Variant &item : Array(p_call->arguments["calls"])) {
+		const Dictionary description = item;
+		Ref<HEMCPCall> call;
+		call.instantiate();
+		call->tool = description.get("tool", String());
+		call->read_only = p_call->read_only;
+		call->in_batch = true;
+		const Variant arguments = description.get("arguments", Dictionary());
+		if (arguments.get_type() != Variant::DICTIONARY || !tools.has(call->tool) || call->tool == "batch" || call->tool == "undo" || call->tool == "redo") {
+			call->fail(vformat("Each call needs a \"tool\" and its \"arguments\", and \"%s\" can't be used here.", call->tool));
+		} else if (tools[call->tool].access == ACCESS_FULL && call->read_only) {
+			call->fail("The user only allows reading. The access can be changed in the MCP panel of the editor.");
+		} else {
+			call->arguments = arguments;
+			start(call);
+		}
+		if (call->failed) {
+			String undone;
+			if (bool(p_call->arguments.get("undo_on_error", true))) {
+				int count = 0;
+				for (const KeyValue<int, uint64_t> &E : versions) {
+					while (undo_redo->get_or_create_history(E.key).undo_redo->get_version() > E.value && undo_redo->undo_history(E.key)) {
+						count++;
+					}
+				}
+				undone = vformat(" The %d changes made before it were undone, except the ones to files.", count);
+			}
+			p_call->fail(vformat("Call %d (%s) failed: %s%s", index, call->tool, Dictionary(call->content[0])["text"], undone));
+			return;
+		}
+		for (const Variant &content : call->content) {
+			const Dictionary part = content;
+			results.push_back(part.get("text", "image"));
+		}
+		index++;
+	}
+	p_call->finish(results);
+}
+
+// Without it the editor warns about the answers of the game, which arrive through "debug_data".
+class HEMCPDebuggerPlugin : public EditorDebuggerPlugin {
+	GDCLASS(HEMCPDebuggerPlugin, EditorDebuggerPlugin);
+
+public:
+	virtual bool capture(const String &p_message, const Array &p_data, int p_session) override { return true; }
+	virtual bool has_capture(const String &p_capture) const override { return p_capture == "he_mcp"; }
+};
+
 void HEMCPTools::setup() {
+	Ref<HEMCPDebuggerPlugin> plugin;
+	plugin.instantiate();
+	EditorDebuggerNode::get_singleton()->add_debugger_plugin(plugin);
 	ScriptEditorDebugger *debugger = get_debugger();
 	debugger->connect("debug_data", callable_mp(this, &HEMCPTools::_debug_data));
 	debugger->connect("started", callable_mp(this, &HEMCPTools::_session_started));
@@ -1857,8 +2203,8 @@ HEMCPTools::HEMCPTools() {
 	_add_tool("node_move", ACCESS_FULL, &HEMCPTools::_node_move, nullptr, "Changes the parent or the order of a node. Can be undone.", { "path:string!", node_path, "new_parent:string", node_path, "index:integer", "Position between its siblings.", "keep_global_transform:boolean", "Keep its place in the world, true by default." });
 	_add_tool("node_rename", ACCESS_FULL, &HEMCPTools::_node_rename, nullptr, "Renames a node. Can be undone.", { "path:string!", node_path, "name:string!", "New name." });
 	_add_tool("signal_connect", ACCESS_FULL, &HEMCPTools::_signal_connect, nullptr, "Connects or disconnects a signal in the open scene. Can be undone.", { "path:string!", node_path, "signal:string!", "Signal name.", "target:string!", node_path, "method:string!", "Method of the target.", "disconnect:boolean", "Remove the connection instead." });
-	_add_tool("undo", ACCESS_FULL, &HEMCPTools::_undo, nullptr, "Undoes the last change of the open scene.", {});
-	_add_tool("redo", ACCESS_FULL, &HEMCPTools::_redo, nullptr, "Redoes the last undone change of the open scene.", {});
+	_add_tool("undo", ACCESS_FULL, &HEMCPTools::_undo, nullptr, "Undoes the last change of the open scene or the project.", {});
+	_add_tool("redo", ACCESS_FULL, &HEMCPTools::_redo, nullptr, "Redoes the last undone change.", {});
 	_add_tool("script_write", ACCESS_FULL, &HEMCPTools::_script_write, nullptr, "Writes a whole script, shader or text file and reports its errors. Reloads it in the editor and the running game.", { "path:string!", "res:// path.", "content:string!", "Full content." });
 	_add_tool("script_edit", ACCESS_FULL, &HEMCPTools::_script_edit, nullptr, "Replaces one piece of text of a script, shader or text file and reports its errors.", { "path:string!", "res:// path.", "old_text:string!", "Exact text to replace, it must appear once.", "new_text:string!", "Text to put in its place." });
 	_add_tool("project_setting_set", ACCESS_FULL, &HEMCPTools::_project_setting_set, nullptr, "Changes a project setting and saves project.godot. Can be undone.", { "name:string!", "Setting name.", "value:any!", "New value, null restores the default." });
@@ -1866,6 +2212,15 @@ HEMCPTools::HEMCPTools() {
 	_add_tool("stop", ACCESS_FULL, &HEMCPTools::_stop, nullptr, "Stops the running project.", {});
 	_add_tool("breakpoint_set", ACCESS_FULL, &HEMCPTools::_breakpoint_set, nullptr, "Sets or removes a breakpoint.", { "path:string!", "res:// path of the script.", "line:integer!", "Line, from 1.", "enabled:boolean", "False removes it." });
 	_add_tool("debug_control", ACCESS_FULL, &HEMCPTools::_debug_control, nullptr, "Controls the debugger.", { "action:string!", "pause, continue, step_into, step_over or step_out." });
+	_add_tool("batch", ACCESS_READ_ONLY, &HEMCPTools::_batch, nullptr, "Runs several tools in order and stops at the first error, undoing the changes made to the scene. Much faster than separate calls.", { "calls:objects!", "List of {\"tool\": name, \"arguments\": {}}.", "undo_on_error:boolean", "True by default." });
+
+	HEMCPOps::register_scene(this);
+	HEMCPOps::register_project(this);
+	HEMCPOps::register_assets(this);
+	HEMCPOps::register_materials(this);
+	HEMCPOps::register_animation(this);
+	HEMCPOps::register_world(this);
+	HEMCPOps::register_game(this);
 }
 
 HEMCPTools::~HEMCPTools() {

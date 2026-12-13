@@ -44,7 +44,10 @@ class HEMCPCall : public RefCounted {
 
 public:
 	String tool;
+	String operation; // Only in grouped tools.
 	Dictionary arguments;
+	bool read_only = false;
+	bool in_batch = false;
 	uint64_t deadline = 0;
 	int stage = 0;
 	int64_t token = 0;
@@ -68,8 +71,26 @@ public:
 		ACCESS_FULL,
 	};
 
+	typedef void (*OperationFunc)(HEMCPTools *p_tools, const Ref<HEMCPCall> &p_call);
+
 private:
+	friend class HEMCPOps;
+
 	typedef void (HEMCPTools::*ToolFunc)(const Ref<HEMCPCall> &p_call);
+
+	struct Param {
+		String name;
+		String type;
+		bool required = false;
+	};
+
+	struct Operation {
+		OperationFunc start = nullptr;
+		OperationFunc poll = nullptr;
+		Access access = ACCESS_READ_ONLY;
+		Vector<Param> params;
+		String description;
+	};
 
 	struct Tool {
 		ToolFunc start = nullptr;
@@ -77,6 +98,8 @@ private:
 		Access access = ACCESS_READ_ONLY;
 		String description;
 		Dictionary schema;
+		HashMap<String, Operation> operations; // Grouped tools run one of these.
+		Vector<String> operation_order;
 	};
 
 	struct LogEntry {
@@ -104,8 +127,21 @@ private:
 	int64_t inspect_updates = 0;
 	int64_t next_screenshot = int64_t(1) << 40;
 	Dictionary screenshots;
+	int64_t next_request = 1;
+	Dictionary replies; // Of the running game.
+	struct PreviewValue {
+		ObjectID object;
+		NodePath property;
+		Variant value;
+	};
+	HashMap<ObjectID, List<PreviewValue>> previews; // What was there before the clips that play.
 
 	void _add_tool(const String &p_name, Access p_access, ToolFunc p_start, ToolFunc p_poll, const String &p_description, const Array &p_params);
+	void _add_group(const String &p_name, const String &p_description);
+	void _add_operation(const String &p_group, const String &p_name, Access p_access, const String &p_params, const String &p_description, OperationFunc p_start, OperationFunc p_poll = nullptr);
+	static bool _is_type(const String &p_type, const Variant &p_value);
+	static Dictionary _type_schema(const String &p_type);
+	void _batch(const Ref<HEMCPCall> &p_call);
 	void _log(const String &p_source, const String &p_type, const String &p_text);
 	void _debug_data(const String &p_message, const Array &p_data);
 	void _session_started();
@@ -114,6 +150,7 @@ private:
 	Node *_get_node(const Ref<HEMCPCall> &p_call, const String &p_argument, bool p_required = true) const;
 	bool _check_path(const Ref<HEMCPCall> &p_call, const String &p_path, bool p_write) const;
 	bool _check_editable(const Ref<HEMCPCall> &p_call, Node *p_node) const;
+	bool _convert_value(const PropertyInfo &p_info, const Variant &p_value, Variant &r_value, String &r_error) const;
 	bool _convert_property(Object *p_object, const String &p_property, const Variant &p_value, Variant &r_value, String &r_error) const;
 	bool _apply_properties(const Ref<HEMCPCall> &p_call, Object *p_object, const Dictionary &p_properties) const;
 	Dictionary _describe_node(Node *p_node, Node *p_root, int p_depth, int &r_budget) const;
