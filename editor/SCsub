@@ -88,6 +88,7 @@ if env.editor_build:
     SConscript("import/SCsub")
     SConscript("git/SCsub")
     SConscript("mcp/SCsub")
+    SConscript("testing/SCsub")
     SConscript("plugins/SCsub")
     SConscript("project_manager/SCsub")
     SConscript("project_upgrade/SCsub")

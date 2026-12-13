@@ -131,6 +131,7 @@
 #include "editor/project_manager/project_manager.h"
 #include "editor/register_editor_types.h"
 #include "editor/settings/editor_settings.h"
+#include "editor/testing/he_test_runner.h"
 #include "editor/translations/editor_translation.h"
 #include "main/splash_he.gen.h"
 
@@ -227,6 +228,9 @@ static bool recovery_mode = false;
 static bool auto_build_solutions = false;
 static String debug_server_uri;
 static bool wait_for_import = false;
+static bool he_test = false;
+static List<String> he_test_args;
+static bool he_test_window = false;
 static bool restore_editor_window_layout = true;
 #ifndef DISABLE_DEPRECATED
 static int converter_max_kb_file = 4 * 1024; // 4MB
@@ -675,6 +679,13 @@ void Main::print_help(const char *p_binary) {
 #ifdef MODULE_GDSCRIPT_ENABLED
 	print_help_option("--gdscript-docs <path>", "Rather than dumping the engine API, generate API reference from the inline documentation in the GDScript files found in <path> (used with --doctool).\n", CLI_OPTION_AVAILABILITY_EDITOR);
 #endif
+	print_help_option("--he-test [targets]", "Run the tests of a project and quit. <targets> are test files or folders, all of them by default.\n", CLI_OPTION_AVAILABILITY_EDITOR);
+	print_help_option("--he-test-filter <text>", "Only run the tests that contain <text> in their name.\n", CLI_OPTION_AVAILABILITY_EDITOR);
+	print_help_option("--he-test-list", "List the tests without running them.\n", CLI_OPTION_AVAILABILITY_EDITOR);
+	print_help_option("--he-test-window", "Show the window of the project while the tests run.\n", CLI_OPTION_AVAILABILITY_EDITOR);
+	print_help_option("--he-test-timeout <seconds>", "Longest time a test can take.\n", CLI_OPTION_AVAILABILITY_EDITOR);
+	print_help_option("--he-test-report <file>", "Write the results as JSON, one event for each line.\n", CLI_OPTION_AVAILABILITY_EDITOR);
+	print_help_option("--he-test-junit <file>", "Write the results as JUnit XML.\n", CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--build-solutions", "Build the scripting solutions (e.g. for C# projects). Implies --editor and requires a valid project to edit.\n", CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--dump-gdextension-interface", "Generate a GDExtension header file \"gdextension_interface.h\" in the current folder. This file is the base file required to implement a GDExtension.\n", CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--dump-gdextension-interface-json", "Generate a JSON dump of the GDExtension interface named \"gdextension_interface.json\" in the current folder.\n", CLI_OPTION_AVAILABILITY_EDITOR);
@@ -1734,6 +1745,22 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 				OS::get_singleton()->print("Missing relative or absolute path to project for --gdscript-docs, aborting.\n");
 				goto error;
 			}
+		} else if (arg.begins_with("--he-test")) {
+			// Kept apart, since the targets would look like scenes to open.
+			cmdline_tool = true;
+			he_test = true;
+			he_test_args.push_back(arg);
+			if (arg == "--he-test") {
+				while (N && !N->get().begins_with("-")) {
+					he_test_args.push_back(N->get());
+					N = N->next();
+				}
+			} else if (arg == "--he-test-window") {
+				he_test_window = true;
+			} else if (arg != "--he-test-list" && N) {
+				he_test_args.push_back(N->get());
+				N = N->next();
+			}
 		} else if (arg == "--he-compile-gdscript") {
 			if (N) {
 				// Will be handled in start().
@@ -2111,6 +2138,14 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 	if (globals->setup(project_path, main_pack, false, editor) == OK) {
 #ifdef TOOLS_ENABLED
 		found_project = true;
+		if (he_test) {
+			// Failed tests show the values of their variables.
+			globals->set_setting("debug/settings/gdscript/always_track_local_variables", true);
+			if (!he_test_window) {
+				audio_driver = NULL_AUDIO_DRIVER;
+				display_driver = NULL_DISPLAY_DRIVER;
+			}
+		}
 #endif
 	} else {
 #ifdef TOOLS_ENABLED
@@ -4607,7 +4642,11 @@ int Main::start() {
 		ResourceSaver::add_custom_savers();
 
 		if (!project_manager && !editor) { // game
-			if (!game_path.is_empty() || !script.is_empty()) {
+			bool load_autoloads = !game_path.is_empty() || !script.is_empty();
+#ifdef TOOLS_ENABLED
+			load_autoloads = load_autoloads || he_test;
+#endif
+			if (load_autoloads) {
 				//autoload
 				OS::get_singleton()->benchmark_begin_measure("Startup", "Load Autoloads");
 				HashMap<StringName, ProjectSettings::AutoloadInfo> autoloads(ProjectSettings::get_singleton()->get_autoload_list());
@@ -4868,6 +4907,19 @@ int Main::start() {
 
 			// Load SSL Certificates from Project Settings (or builtin).
 			Crypto::load_default_certificates(GLOBAL_GET("network/tls/certificate_bundle_override"));
+
+#ifdef TOOLS_ENABLED
+			if (he_test) {
+				game_path = String();
+				HETestRunner::Options test_options;
+				String test_error;
+				if (!HETestRunner::parse_options(he_test_args, test_options, test_error)) {
+					OS::get_singleton()->printerr("%s\n", test_error.utf8().get_data());
+					return EXIT_FAILURE;
+				}
+				sml->get_root()->add_child(memnew(HETestRunner(test_options)));
+			}
+#endif // TOOLS_ENABLED
 
 			if (!game_path.is_empty()) {
 				Node *scene = nullptr;

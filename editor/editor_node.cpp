@@ -226,6 +226,7 @@
 #include "editor/export/android_sdk_manager.h"
 #include "editor/git/he_git_dock.h"
 #include "editor/mcp/he_mcp_dock.h"
+#include "editor/testing/he_test_dock.h"
 #endif // ANDROID_ENABLED
 
 #include "modules/modules_enabled.gen.h" // For gdscript, mono.
@@ -9539,7 +9540,7 @@ EditorNode::EditorNode() {
 	editor_dock_manager->add_dock(log);
 	editor_dock_manager->add_dock(memnew(EditorPlaceholderDock("Cmd", "Terminal")));
 	editor_dock_manager->add_dock(memnew(HEGitDock));
-	editor_dock_manager->add_dock(memnew(EditorPlaceholderDock("Tests", "StatusSuccess")));
+	editor_dock_manager->add_dock(memnew(HETestDock));
 	editor_dock_manager->add_dock(memnew(HEMCPDock));
 
 	center_split->connect(SceneStringName(resized), callable_mp(this, &EditorNode::_vp_resized));
