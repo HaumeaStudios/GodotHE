@@ -113,6 +113,7 @@ private:
 	int orphans_before = 0;
 	Ref<FileAccess> report;
 	uint64_t run_start = 0;
+	uint64_t ready_time = 0;
 	ProcessID child = 0;
 	String child_log;
 	bool finished = false;
@@ -143,6 +144,7 @@ private:
 	void _apply_expected_errors(const String &p_test, Result &r_result) const;
 	void _add_result(Result p_result);
 	void _start_standalone();
+	void _find_failures(Result &r_result) const;
 	bool _poll_standalone();
 	void _emit(const Dictionary &p_event);
 	void _print(const String &p_text) const;

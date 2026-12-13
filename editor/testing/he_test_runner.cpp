@@ -31,6 +31,7 @@
 #include "he_test_runner.h"
 
 #include "core/config/project_settings.h"
+#include "core/debugger/engine_debugger.h"
 #include "core/io/dir_access.h"
 #include "core/io/json.h"
 #include "core/object/callable_mp.h"
@@ -496,10 +497,44 @@ void HETestRunner::_start_standalone() {
 	}
 }
 
+static String get_last_lines(const String &p_text, int p_count) {
+	const PackedStringArray lines = p_text.strip_edges(false).split("\n");
+	return String("\n").join(lines.slice(MAX(0, lines.size() - p_count)));
+}
+
+// These tests only say if they failed, so the reasons are the errors they print.
+void HETestRunner::_find_failures(Result &r_result) const {
+	const int max_failures = 20;
+	const PackedStringArray lines = r_result.output.split("\n");
+	for (int i = 0; i < lines.size() && r_result.failures.size() < max_failures; i++) {
+		String message;
+		for (const char *prefix : { "ERROR: ", "SCRIPT ERROR: ", "USER ERROR: ", "USER SCRIPT ERROR: " }) {
+			if (lines[i].begins_with(prefix)) {
+				message = lines[i].trim_prefix(prefix).strip_edges();
+			}
+		}
+		if (message.is_empty()) {
+			continue;
+		}
+		Failure failure;
+		failure.message = message;
+		failure.file = r_result.suite;
+		failure.line = 1;
+		// The outermost line of the test in the call stack is the check that failed.
+		for (int j = i + 1; j < lines.size() && lines[j].begins_with(" "); j++) {
+			const int start = lines[j].rfind("(" + r_result.suite + ":");
+			if (start >= 0) {
+				failure.line = MAX(1, lines[j].substr(start + r_result.suite.length() + 2).to_int());
+			}
+		}
+		r_result.failures.push_back(failure);
+	}
+}
+
 bool HETestRunner::_poll_standalone() {
 	const double seconds = (OS::get_singleton()->get_ticks_usec() - case_start) / 1000000.0;
 	// Starting a project takes a while, so these tests get more time.
-	const double timeout = _suite().get_timeout(options.timeout * 4);
+	const double timeout = _suite().get_timeout(options.timeout * 10);
 	const bool running = child != 0 && OS::get_singleton()->is_process_running(child);
 	if (running && seconds < timeout) {
 		return false;
@@ -534,6 +569,8 @@ bool HETestRunner::_poll_standalone() {
 	}
 	if (!failure.message.is_empty()) {
 		result.status = "failed";
+		_find_failures(result);
+		failure.details = result.failures.is_empty() ? get_last_lines(result.output, 15) : String();
 		result.failures.push_back(failure);
 	}
 	_add_result(result);
@@ -908,9 +945,13 @@ void HETestRunner::_finish() {
 void HETestRunner::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_READY: {
+			ready_time = OS::get_singleton()->get_ticks_msec();
 			set_process(true);
 		} break;
 		case NOTIFICATION_PROCESS: {
+			if (phase == PHASE_START && EngineDebugger::is_active() && ready_time + 500 > OS::get_singleton()->get_ticks_msec()) {
+				break; // The breakpoints arrive after connecting to the editor.
+			}
 			if (!finished) {
 				_step();
 			}

@@ -384,7 +384,11 @@ void HETestDock::_stop() {
 }
 
 void HETestDock::_read_report() {
+	// With safe saving, Windows refuses to open files that another process is writing.
+	const bool backup_save = FileAccess::is_backup_save_enabled();
+	FileAccess::set_backup_save(false);
 	Ref<FileAccess> file = FileAccess::open(report_path, FileAccess::READ);
+	FileAccess::set_backup_save(backup_save);
 	if (file.is_null() || file->get_length() <= report_position) {
 		return;
 	}
