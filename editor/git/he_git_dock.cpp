@@ -287,6 +287,10 @@ void HEGitDock::_update_changes() {
 			break;
 		}
 	}
+	if (!selected.is_empty() && !changes->get_selected() && tabs->get_current_tab() == 0) {
+		diff_request++; // Ignores the one that may be on its way.
+		_show_diff(String());
+	}
 }
 
 void HEGitDock::_update_controls() {
