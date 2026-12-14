@@ -37,6 +37,7 @@
 #include "core/config/project_settings.h"
 #include "core/crypto/crypto_core.h"
 #include "core/debugger/engine_debugger.h"
+#include "core/debugger/script_debugger.h"
 #include "core/io/config_file.h"
 #include "core/io/file_access.h"
 #include "core/os/mutex.h"
@@ -119,28 +120,335 @@ HEGDScriptNative::Host HEGDScriptNative::_get_host() {
 	host.assign = _host_assign;
 	host.clear = _host_clear;
 	host.adjust_type = _host_adjust_type;
+	host.operations = _get_operations(host.operation_count);
 	return host;
+}
+
+static LocalVector<Pair<const void *, HEGDScriptNative::Component>> _get_components(bool p_setters) {
+	using Component = HEGDScriptNative::Component;
+	struct Type {
+		Variant::Type type;
+		const char *members;
+		uint8_t kind;
+	};
+	const Type types[] = {
+		{ Variant::VECTOR2, "xy", Component::KIND_REAL },
+		{ Variant::VECTOR3, "xyz", Component::KIND_REAL },
+		{ Variant::VECTOR4, "xyzw", Component::KIND_REAL },
+		{ Variant::QUATERNION, "xyzw", Component::KIND_REAL },
+		// The linker can give the same function to identical types.
+		{ Variant::COLOR, "rgba", uint8_t(sizeof(real_t) == sizeof(float) ? Component::KIND_REAL : Component::KIND_FLOAT) },
+		{ Variant::VECTOR2I, "xy", Component::KIND_INT32 },
+		{ Variant::VECTOR3I, "xyz", Component::KIND_INT32 },
+		{ Variant::VECTOR4I, "xyzw", Component::KIND_INT32 },
+	};
+	LocalVector<Pair<const void *, Component>> result;
+	for (const Type &type : types) {
+		for (uint8_t i = 0; type.members[i]; i++) {
+			const StringName member = String::chr(type.members[i]);
+			const void *function = p_setters ? reinterpret_cast<const void *>(Variant::get_member_validated_setter(type.type, member)) : reinterpret_cast<const void *>(Variant::get_member_validated_getter(type.type, member));
+			Component component;
+			component.kind = type.kind;
+			component.index = i;
+			result.push_back(Pair<const void *, Component>(function, component));
+		}
+	}
+	return result;
+}
+
+HEGDScriptNative::Component HEGDScriptNative::get_component(const GDScriptFunction *p_function, int p_operand, int p_index) {
+	// Found by its function, since that is all that the byte-code keeps.
+	static const LocalVector<Pair<const void *, Component>> setters = _get_components(true);
+	static const LocalVector<Pair<const void *, Component>> getters = _get_components(false);
+	const bool is_setter = p_operand == OPERAND_SETTER;
+	const void *function = is_setter ? reinterpret_cast<const void *>(p_function->_setters_ptr[p_index]) : reinterpret_cast<const void *>(p_function->_getters_ptr[p_index]);
+	for (const Pair<const void *, Component> &E : is_setter ? setters : getters) {
+		if (E.first == function) {
+			return E.second;
+		}
+	}
+	return Component();
 }
 
 bool HEGDScriptNative::decode(const GDScriptFunction *p_function, const LocalVector<Operator> &p_operators, Code &r_code) {
 	using F = GDScriptFunction;
-	constexpr int POINTER_SIZE = sizeof(void *) / sizeof(int);
 
 	const int *code = p_function->_code_ptr;
 	const int size = p_function->_code_size;
 	r_code.operators = p_operators;
+	r_code.operands.resize(size);
+	for (uint8_t &operand : r_code.operands) {
+		operand = OPERAND_LITERAL;
+	}
+
+	uint32_t next_operator = 0;
+	int ip = 0;
+	while (ip < size) {
+		Instruction instruction;
+		instruction.ip = ip;
+		instruction.opcode = code[ip];
+		const int opcode = code[ip];
+		const int left = size - ip;
+
+		// Kind of the operands in order. An `*` is the list of addresses that starts with its size.
+		// a: address, j: jump, l: literal, c: cache, n: name.
+		const char *layout = nullptr;
+		Operand pool = OPERAND_LITERAL; // For `p`.
+
+		switch (opcode) {
+			case F::OPCODE_OPERATOR:
+				layout = "aaalcccc";
+				break;
+			case F::OPCODE_OPERATOR_VALIDATED:
+				layout = "aaap";
+				pool = OPERAND_OPERATOR;
+				while (next_operator < p_operators.size() && p_operators[next_operator].ip < ip) {
+					next_operator++;
+				}
+				if (next_operator < p_operators.size() && p_operators[next_operator].ip == ip) {
+					instruction.op = next_operator;
+				}
+				break;
+			case F::OPCODE_TYPE_TEST_ARRAY:
+			case F::OPCODE_ASSIGN_TYPED_ARRAY:
+				layout = "aaaln";
+				break;
+			case F::OPCODE_TYPE_TEST_DICTIONARY:
+			case F::OPCODE_ASSIGN_TYPED_DICTIONARY:
+				layout = "aaaalnln";
+				break;
+			case F::OPCODE_TYPE_TEST_BUILTIN:
+			case F::OPCODE_SET_STATIC_VARIABLE:
+			case F::OPCODE_GET_STATIC_VARIABLE:
+			case F::OPCODE_ASSIGN_TYPED_BUILTIN:
+			case F::OPCODE_CAST_TO_BUILTIN:
+				layout = "aal";
+				break;
+			case F::OPCODE_TYPE_TEST_NATIVE:
+			case F::OPCODE_SET_NAMED:
+			case F::OPCODE_GET_NAMED:
+				layout = "aan";
+				break;
+			case F::OPCODE_TYPE_TEST_SCRIPT:
+			case F::OPCODE_SET_KEYED:
+			case F::OPCODE_GET_KEYED:
+			case F::OPCODE_ASSIGN_TYPED_NATIVE:
+			case F::OPCODE_ASSIGN_TYPED_SCRIPT:
+			case F::OPCODE_CAST_TO_NATIVE:
+			case F::OPCODE_CAST_TO_SCRIPT:
+				layout = "aaa";
+				break;
+			case F::OPCODE_SET_KEYED_VALIDATED:
+				layout = "aaap";
+				pool = OPERAND_KEYED_SETTER;
+				break;
+			case F::OPCODE_GET_KEYED_VALIDATED:
+				layout = "aaap";
+				pool = OPERAND_KEYED_GETTER;
+				break;
+			case F::OPCODE_SET_INDEXED_VALIDATED:
+				layout = "aaap";
+				pool = OPERAND_INDEXED_SETTER;
+				break;
+			case F::OPCODE_GET_INDEXED_VALIDATED:
+				layout = "aaap";
+				pool = OPERAND_INDEXED_GETTER;
+				break;
+			case F::OPCODE_SET_NAMED_VALIDATED:
+				layout = "aap";
+				pool = OPERAND_SETTER;
+				break;
+			case F::OPCODE_GET_NAMED_VALIDATED:
+				layout = "aap";
+				pool = OPERAND_GETTER;
+				break;
+			case F::OPCODE_SET_MEMBER:
+			case F::OPCODE_GET_MEMBER:
+			case F::OPCODE_STORE_NAMED_GLOBAL:
+				layout = "an";
+				break;
+			case F::OPCODE_STORE_GLOBAL:
+				layout = "ap";
+				pool = OPERAND_GLOBAL;
+				break;
+			case F::OPCODE_ASSIGN:
+			case F::OPCODE_ASSERT:
+			case F::OPCODE_RETURN_TYPED_NATIVE:
+			case F::OPCODE_RETURN_TYPED_SCRIPT:
+				layout = "aa";
+				break;
+			case F::OPCODE_ASSIGN_NULL:
+			case F::OPCODE_ASSIGN_TRUE:
+			case F::OPCODE_ASSIGN_FALSE:
+			case F::OPCODE_AWAIT_RESUME:
+			case F::OPCODE_RETURN:
+				layout = "a";
+				break;
+			case F::OPCODE_AWAIT:
+				// If there is nothing to wait for, the instruction to resume is skipped.
+				layout = "a";
+				instruction.jump = ip + 4;
+				break;
+			case F::OPCODE_CONSTRUCT:
+			case F::OPCODE_CREATE_LAMBDA:
+			case F::OPCODE_CREATE_SELF_LAMBDA:
+				layout = "*ll";
+				break;
+			case F::OPCODE_CONSTRUCT_VALIDATED:
+				layout = "*lp";
+				pool = OPERAND_CONSTRUCTOR;
+				break;
+			case F::OPCODE_CALL_BUILTIN_TYPE_VALIDATED:
+				layout = "*lp";
+				pool = OPERAND_BUILTIN_METHOD;
+				break;
+			case F::OPCODE_CALL_UTILITY_VALIDATED:
+				layout = "*lp";
+				pool = OPERAND_UTILITY;
+				break;
+			case F::OPCODE_CALL_GDSCRIPT_UTILITY:
+				layout = "*lp";
+				pool = OPERAND_GDSCRIPT_UTILITY;
+				break;
+			case F::OPCODE_CALL:
+			case F::OPCODE_CALL_RETURN:
+			case F::OPCODE_CALL_ASYNC:
+			case F::OPCODE_CALL_UTILITY:
+			case F::OPCODE_CALL_SELF_BASE:
+				layout = "*ln";
+				break;
+			case F::OPCODE_CALL_METHOD_BIND:
+			case F::OPCODE_CALL_METHOD_BIND_RET:
+			case F::OPCODE_CALL_NATIVE_STATIC_VALIDATED_RETURN:
+			case F::OPCODE_CALL_NATIVE_STATIC_VALIDATED_NO_RETURN:
+			case F::OPCODE_CALL_METHOD_BIND_VALIDATED_RETURN:
+			case F::OPCODE_CALL_METHOD_BIND_VALIDATED_NO_RETURN:
+				layout = "*lp";
+				pool = OPERAND_METHOD;
+				break;
+			case F::OPCODE_CALL_NATIVE_STATIC:
+				layout = "*pl";
+				pool = OPERAND_METHOD;
+				break;
+			case F::OPCODE_CALL_BUILTIN_STATIC:
+				layout = "*lnl";
+				break;
+			case F::OPCODE_CONSTRUCT_ARRAY:
+			case F::OPCODE_CONSTRUCT_DICTIONARY:
+				layout = "*l";
+				break;
+			case F::OPCODE_CONSTRUCT_TYPED_ARRAY:
+				layout = "*lln";
+				break;
+			case F::OPCODE_CONSTRUCT_TYPED_DICTIONARY:
+				layout = "*llnln";
+				break;
+			case F::OPCODE_JUMP:
+				layout = "j";
+				break;
+			case F::OPCODE_JUMP_IF:
+			case F::OPCODE_JUMP_IF_NOT:
+			case F::OPCODE_JUMP_IF_SHARED:
+				layout = "aj";
+				break;
+			case F::OPCODE_JUMP_TO_DEF_ARGUMENT:
+			case F::OPCODE_BREAKPOINT:
+			case F::OPCODE_END:
+				layout = "";
+				break;
+			case F::OPCODE_RETURN_TYPED_BUILTIN:
+				layout = "al";
+				break;
+			case F::OPCODE_RETURN_TYPED_ARRAY:
+				layout = "aaln";
+				break;
+			case F::OPCODE_RETURN_TYPED_DICTIONARY:
+				layout = "aaalnln";
+				break;
+			case F::OPCODE_ITERATE_BEGIN_RANGE:
+				layout = "aaaaaj";
+				break;
+			case F::OPCODE_ITERATE_RANGE:
+				layout = "aaaaj";
+				break;
+			case F::OPCODE_LINE:
+				layout = "l";
+				break;
+			default:
+				if (opcode >= F::OPCODE_ITERATE_BEGIN && opcode <= F::OPCODE_ITERATE_OBJECT) {
+					layout = "aaaj";
+				} else if (opcode >= F::OPCODE_TYPE_ADJUST_BOOL && opcode <= F::OPCODE_TYPE_ADJUST_PACKED_VECTOR4_ARRAY) {
+					layout = "a";
+				} else {
+					return false;
+				}
+				break;
+		}
+
+		int at = ip + 1;
+		for (; *layout; layout++) {
+			if (at >= size) {
+				return false;
+			}
+			switch (*layout) {
+				case '*':
+					if (code[at] < 0 || code[at] >= size - at) {
+						return false;
+					}
+					for (int i = 0; i < code[at]; i++) {
+						r_code.operands[at + 1 + i] = OPERAND_ADDRESS;
+					}
+					at += code[at];
+					break;
+				case 'a':
+					r_code.operands[at] = OPERAND_ADDRESS;
+					break;
+				case 'j':
+					r_code.operands[at] = OPERAND_JUMP;
+					instruction.jump = code[at];
+					break;
+				case 'c':
+					r_code.operands[at] = OPERAND_CACHE;
+					break;
+				case 'n':
+					r_code.operands[at] = OPERAND_NAME;
+					break;
+				case 'p':
+					r_code.operands[at] = pool;
+					break;
+				default:
+					break;
+			}
+			at++;
+		}
+		instruction.size = at - ip;
+		if (instruction.size > left || instruction.jump > size) {
+			return false;
+		}
+		r_code.instructions.push_back(instruction);
+		ip += instruction.size;
+	}
 
 	LocalVector<uint32_t> canonical;
+	canonical.reserve(size + 16);
 	canonical.push_back(sizeof(Variant));
 	canonical.push_back(size);
-
-	const auto add_address = [&](int p_address) {
-		canonical.push_back(p_address);
-		if ((p_address & F::ADDR_TYPE_MASK) >> F::ADDR_BITS != F::ADDR_TYPE_CONSTANT) {
-			return;
+	for (int i = 0; i < size; i++) {
+		const int operand = r_code.operands[i];
+		if (operand == OPERAND_CACHE || operand >= OPERAND_OPERATOR) {
+			canonical.push_back(operand);
+			if (operand == OPERAND_SETTER || operand == OPERAND_GETTER) {
+				const Component component = get_component(p_function, operand, code[i]);
+				canonical.push_back(component.kind | (component.index << 8));
+			}
+			continue;
+		}
+		canonical.push_back(code[i]);
+		if (operand != OPERAND_ADDRESS || (code[i] & F::ADDR_TYPE_MASK) >> F::ADDR_BITS != F::ADDR_TYPE_CONSTANT) {
+			continue;
 		}
 		// Generated code depends on the value of simple constants.
-		const Variant &constant = p_function->_constants_ptr[p_address & F::ADDR_MASK];
+		const Variant &constant = p_function->_constants_ptr[code[i] & F::ADDR_MASK];
 		uint64_t bits = 0;
 		switch (constant.get_type()) {
 			case Variant::BOOL:
@@ -158,240 +466,10 @@ bool HEGDScriptNative::decode(const GDScriptFunction *p_function, const LocalVec
 		canonical.push_back(constant.get_type());
 		canonical.push_back(uint32_t(bits));
 		canonical.push_back(uint32_t(bits >> 32));
-	};
-
-	uint32_t next_operator = 0;
-	int ip = 0;
-	while (ip < size) {
-		Instruction instruction;
-		instruction.ip = ip;
-		instruction.opcode = code[ip];
-		const int opcode = code[ip];
-		const int left = size - ip;
-		const int arg_count = left > 1 ? code[ip + 1] : 0;
-		int addresses = 0; // Operands right after the opcode which are addresses.
-		int address_offset = 1;
-
-		canonical.push_back(opcode);
-
-		switch (opcode) {
-			case F::OPCODE_OPERATOR:
-				instruction.size = 7 + POINTER_SIZE;
-				instruction.support = SUPPORT_PARTIAL;
-				addresses = 3;
-				break;
-			case F::OPCODE_OPERATOR_VALIDATED:
-				instruction.size = 5;
-				instruction.support = SUPPORT_FULL;
-				addresses = 3;
-				while (next_operator < p_operators.size() && p_operators[next_operator].ip < ip) {
-					next_operator++;
-				}
-				if (next_operator < p_operators.size() && p_operators[next_operator].ip == ip) {
-					instruction.op = next_operator;
-				}
-				break;
-			case F::OPCODE_TYPE_TEST_ARRAY:
-				instruction.size = 6;
-				break;
-			case F::OPCODE_TYPE_TEST_DICTIONARY:
-				instruction.size = 9;
-				break;
-			case F::OPCODE_TYPE_TEST_BUILTIN:
-			case F::OPCODE_TYPE_TEST_NATIVE:
-			case F::OPCODE_TYPE_TEST_SCRIPT:
-			case F::OPCODE_SET_KEYED:
-			case F::OPCODE_GET_KEYED:
-			case F::OPCODE_SET_NAMED:
-			case F::OPCODE_GET_NAMED:
-			case F::OPCODE_SET_STATIC_VARIABLE:
-			case F::OPCODE_GET_STATIC_VARIABLE:
-			case F::OPCODE_ASSIGN_TYPED_NATIVE:
-			case F::OPCODE_ASSIGN_TYPED_SCRIPT:
-			case F::OPCODE_CAST_TO_BUILTIN:
-			case F::OPCODE_CAST_TO_NATIVE:
-			case F::OPCODE_CAST_TO_SCRIPT:
-				instruction.size = 4;
-				break;
-			case F::OPCODE_SET_KEYED_VALIDATED:
-			case F::OPCODE_GET_KEYED_VALIDATED:
-				instruction.size = 5;
-				break;
-			case F::OPCODE_SET_INDEXED_VALIDATED:
-			case F::OPCODE_GET_INDEXED_VALIDATED:
-				instruction.size = 5;
-				instruction.support = SUPPORT_PARTIAL;
-				addresses = 3;
-				break;
-			case F::OPCODE_SET_NAMED_VALIDATED:
-			case F::OPCODE_GET_NAMED_VALIDATED:
-				instruction.size = 4;
-				instruction.support = SUPPORT_FULL;
-				addresses = 2;
-				break;
-			case F::OPCODE_SET_MEMBER:
-			case F::OPCODE_GET_MEMBER:
-			case F::OPCODE_STORE_GLOBAL:
-			case F::OPCODE_STORE_NAMED_GLOBAL:
-			case F::OPCODE_ASSERT:
-				instruction.size = 3;
-				break;
-			case F::OPCODE_ASSIGN:
-				instruction.size = 3;
-				instruction.support = SUPPORT_FULL;
-				addresses = 2;
-				break;
-			case F::OPCODE_ASSIGN_NULL:
-			case F::OPCODE_ASSIGN_TRUE:
-			case F::OPCODE_ASSIGN_FALSE:
-				instruction.size = 2;
-				instruction.support = SUPPORT_FULL;
-				addresses = 1;
-				break;
-			case F::OPCODE_ASSIGN_TYPED_BUILTIN:
-				instruction.size = 4;
-				instruction.support = SUPPORT_PARTIAL;
-				addresses = 2;
-				break;
-			case F::OPCODE_ASSIGN_TYPED_ARRAY:
-				instruction.size = 6;
-				break;
-			case F::OPCODE_ASSIGN_TYPED_DICTIONARY:
-				instruction.size = 9;
-				break;
-			case F::OPCODE_CONSTRUCT_VALIDATED:
-			case F::OPCODE_CALL_BUILTIN_TYPE_VALIDATED:
-			case F::OPCODE_CALL_UTILITY_VALIDATED:
-				instruction.size = 4 + arg_count;
-				instruction.support = SUPPORT_FULL;
-				addresses = arg_count;
-				address_offset = 2;
-				break;
-			case F::OPCODE_CONSTRUCT:
-			case F::OPCODE_CALL:
-			case F::OPCODE_CALL_RETURN:
-			case F::OPCODE_CALL_ASYNC:
-			case F::OPCODE_CALL_UTILITY:
-			case F::OPCODE_CALL_GDSCRIPT_UTILITY:
-			case F::OPCODE_CALL_SELF_BASE:
-			case F::OPCODE_CALL_METHOD_BIND:
-			case F::OPCODE_CALL_METHOD_BIND_RET:
-			case F::OPCODE_CALL_NATIVE_STATIC:
-			case F::OPCODE_CALL_NATIVE_STATIC_VALIDATED_RETURN:
-			case F::OPCODE_CALL_NATIVE_STATIC_VALIDATED_NO_RETURN:
-			case F::OPCODE_CALL_METHOD_BIND_VALIDATED_RETURN:
-			case F::OPCODE_CALL_METHOD_BIND_VALIDATED_NO_RETURN:
-			case F::OPCODE_CREATE_LAMBDA:
-			case F::OPCODE_CREATE_SELF_LAMBDA:
-				instruction.size = 4 + arg_count;
-				break;
-			case F::OPCODE_CONSTRUCT_ARRAY:
-			case F::OPCODE_CONSTRUCT_DICTIONARY:
-				instruction.size = 3 + arg_count;
-				break;
-			case F::OPCODE_CONSTRUCT_TYPED_ARRAY:
-				instruction.size = 5 + arg_count;
-				break;
-			case F::OPCODE_CONSTRUCT_TYPED_DICTIONARY:
-				instruction.size = 7 + arg_count;
-				break;
-			case F::OPCODE_CALL_BUILTIN_STATIC:
-				instruction.size = 5 + arg_count;
-				break;
-			case F::OPCODE_AWAIT:
-			case F::OPCODE_AWAIT_RESUME:
-			case F::OPCODE_RETURN:
-				instruction.size = 2;
-				break;
-			case F::OPCODE_JUMP:
-				instruction.size = 2;
-				instruction.support = SUPPORT_FULL;
-				instruction.jump = left > 1 ? code[ip + 1] : -1;
-				break;
-			case F::OPCODE_JUMP_IF:
-			case F::OPCODE_JUMP_IF_NOT:
-				instruction.support = SUPPORT_FULL;
-				addresses = 1;
-				[[fallthrough]];
-			case F::OPCODE_JUMP_IF_SHARED:
-				instruction.size = 3;
-				instruction.jump = left > 2 ? code[ip + 2] : -1;
-				break;
-			case F::OPCODE_JUMP_TO_DEF_ARGUMENT:
-			case F::OPCODE_BREAKPOINT:
-			case F::OPCODE_END:
-				instruction.size = 1;
-				break;
-			case F::OPCODE_RETURN_TYPED_BUILTIN:
-			case F::OPCODE_RETURN_TYPED_NATIVE:
-			case F::OPCODE_RETURN_TYPED_SCRIPT:
-				instruction.size = 3;
-				break;
-			case F::OPCODE_RETURN_TYPED_ARRAY:
-				instruction.size = 5;
-				break;
-			case F::OPCODE_RETURN_TYPED_DICTIONARY:
-				instruction.size = 8;
-				break;
-			case F::OPCODE_ITERATE_BEGIN_RANGE:
-				instruction.size = 7;
-				instruction.support = SUPPORT_FULL;
-				instruction.jump = left > 6 ? code[ip + 6] : -1;
-				addresses = 5;
-				break;
-			case F::OPCODE_ITERATE_RANGE:
-				instruction.size = 6;
-				instruction.support = SUPPORT_FULL;
-				instruction.jump = left > 5 ? code[ip + 5] : -1;
-				addresses = 4;
-				break;
-			case F::OPCODE_ITERATE_BEGIN_INT:
-			case F::OPCODE_ITERATE_INT:
-				instruction.support = SUPPORT_FULL;
-				addresses = 3;
-				instruction.size = 5;
-				instruction.jump = left > 4 ? code[ip + 4] : -1;
-				break;
-			case F::OPCODE_LINE:
-				instruction.size = 2;
-				instruction.support = SUPPORT_FULL;
-				break;
-			default:
-				if (opcode >= F::OPCODE_ITERATE_BEGIN && opcode <= F::OPCODE_ITERATE_OBJECT) {
-					instruction.size = 5;
-					instruction.jump = left > 4 ? code[ip + 4] : -1;
-				} else if (opcode >= F::OPCODE_TYPE_ADJUST_BOOL && opcode <= F::OPCODE_TYPE_ADJUST_PACKED_VECTOR4_ARRAY) {
-					instruction.size = 2;
-					instruction.support = SUPPORT_FULL;
-					addresses = 1;
-				} else {
-					return false;
-				}
-				break;
-		}
-
-		if (instruction.size <= 0 || instruction.size > left || instruction.jump > size || addresses < 0) {
-			return false;
-		}
-
-		canonical.push_back(instruction.size);
-		canonical.push_back(instruction.jump);
-		for (int i = 0; i < addresses; i++) {
-			add_address(code[ip + address_offset + i]);
-		}
-		if (opcode == F::OPCODE_OPERATOR) {
-			canonical.push_back(code[ip + 4]);
-		} else if (opcode == F::OPCODE_ASSIGN_TYPED_BUILTIN) {
-			canonical.push_back(code[ip + 3]);
-		} else if (instruction.op >= 0) {
-			const Operator &op = p_operators[instruction.op];
-			canonical.push_back(op.op | (op.left << 8) | (op.right << 16));
-		}
-
-		r_code.instructions.push_back(instruction);
-		ip += instruction.size;
 	}
-
+	for (const Operator &op : p_operators) {
+		canonical.push_back(op.op | (op.left << 8) | (op.right << 16));
+	}
 	for (int i = 0; i < p_function->default_arguments.size(); i++) {
 		canonical.push_back(p_function->default_arguments[i]);
 	}
@@ -402,22 +480,6 @@ bool HEGDScriptNative::decode(const GDScriptFunction *p_function, const LocalVec
 	}
 	memcpy(r_code.hash, digest, sizeof(r_code.hash));
 	return true;
-}
-
-void HEGDScriptNative::fill_context(Context &r_context, const GDScriptFunction *p_function, Variant **p_addresses, int *p_line) {
-	for (int i = 0; i < GDScriptFunction::ADDR_TYPE_MAX; i++) {
-		r_context.memory[i] = reinterpret_cast<uint8_t *>(p_addresses[i]);
-	}
-	r_context.code = p_function->_code_ptr;
-	r_context.operators = p_function->_operator_funcs_ptr;
-	r_context.setters = p_function->_setters_ptr;
-	r_context.getters = p_function->_getters_ptr;
-	r_context.indexed_setters = p_function->_indexed_setters_ptr;
-	r_context.indexed_getters = p_function->_indexed_getters_ptr;
-	r_context.builtin_methods = p_function->_builtin_methods_ptr;
-	r_context.constructors = p_function->_constructors_ptr;
-	r_context.utilities = p_function->_utilities_ptr;
-	r_context.line = p_line;
 }
 
 void HEGDScriptNative::function_compiled(GDScriptFunction *p_function, const LocalVector<Operator> &p_operators) {
@@ -433,7 +495,7 @@ void HEGDScriptNative::function_compiled(GDScriptFunction *p_function, const Loc
 
 	MutexLock lock(native_mutex);
 	_check_manifest();
-	if (functions.is_empty() || EngineDebugger::is_active()) {
+	if (functions.is_empty()) {
 		return;
 	}
 	Code code;
@@ -446,15 +508,50 @@ void HEGDScriptNative::function_compiled(GDScriptFunction *p_function, const Loc
 	if (!found) {
 		return;
 	}
-	const LibraryFunction *native = *found;
-	for (int i = 0; i < native->entry_count; i++) {
-		ERR_FAIL_INDEX(native->entries[i], p_function->_code_size);
+
+	Bound *bound = memnew(Bound);
+	bound->function = (*found)->function;
+	bound->pools.code = p_function->_code_ptr;
+	bound->pools.operators = p_function->_operator_funcs_ptr;
+	bound->pools.setters = p_function->_setters_ptr;
+	bound->pools.getters = p_function->_getters_ptr;
+	bound->pools.indexed_setters = p_function->_indexed_setters_ptr;
+	bound->pools.indexed_getters = p_function->_indexed_getters_ptr;
+	bound->pools.builtin_methods = p_function->_builtin_methods_ptr;
+	bound->pools.constructors = p_function->_constructors_ptr;
+	bound->pools.utilities = p_function->_utilities_ptr;
+	for (int i = 0; i < p_function->_argument_count; i++) {
+		const GDScriptDataType &type = p_function->argument_types[i];
+		if (!type.has_type()) {
+			bound->arguments.push_back(Bound::ARGUMENT_ANY);
+		} else if (type.kind == GDScriptDataType::BUILTIN && !type.has_container_element_types()) {
+			bound->arguments.push_back(type.builtin_type);
+		} else {
+			bound->arguments.push_back(Bound::ARGUMENT_CHECK);
+		}
 	}
-	for (int i = 0; i < native->entry_count; i++) {
-		p_function->_code_ptr[native->entries[i]] = GDScriptFunction::OPCODE_HE_NATIVE;
+	bound->stack.resize(p_function->_stack_size);
+	for (const Pair<int, Variant::Type> &E : p_function->temporary_slots) {
+		if (E.second >= Variant::STRING_NAME || E.second == Variant::STRING || E.second == Variant::TRANSFORM2D || E.second == Variant::AABB || E.second == Variant::BASIS || E.second == Variant::TRANSFORM3D || E.second == Variant::PROJECTION) {
+			bound->stack.clear();
+			break;
+		}
+		VariantInternal::initialize(&bound->stack[E.first], E.second);
 	}
-	p_function->_he_native = native->function;
+	p_function->_he_native = bound;
 	bound_count++;
+}
+
+bool HEGDScriptNative::is_usable() {
+#ifdef DEBUG_ENABLED
+	if (likely(!EngineDebugger::is_active())) {
+		return true;
+	}
+	const ScriptDebugger *debugger = EngineDebugger::get_script_debugger();
+	return !debugger || (debugger->get_lines_left() <= 0 && debugger->get_breakpoints().is_empty());
+#else
+	return true;
+#endif
 }
 
 Error HEGDScriptNative::load_library(const String &p_path) {

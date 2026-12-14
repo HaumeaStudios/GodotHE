@@ -71,6 +71,7 @@ class GDScript : public Script {
 
 	friend class GDScriptInstance;
 	friend class GDScriptFunction;
+	friend struct HEGDScriptNativeOperations;
 	friend class GDScriptAnalyzer;
 	friend class GDScriptCompiler;
 	friend class GDScriptDocGen;
@@ -339,6 +340,7 @@ public:
 class GDScriptInstance : public ScriptInstance {
 	friend class GDScript;
 	friend class GDScriptFunction;
+	friend struct HEGDScriptNativeOperations;
 	friend class GDScriptLambdaCallable;
 	friend class GDScriptLambdaSelfCallable;
 	friend class GDScriptCompiler;
@@ -446,6 +448,7 @@ class GDScriptLanguage : public ScriptLanguage {
 	 */
 	SelfList<GDScript>::List script_list;
 	friend class GDScriptFunction;
+	friend struct HEGDScriptNativeOperations;
 
 	SelfList<GDScriptFunction>::List function_list;
 #ifdef DEBUG_ENABLED

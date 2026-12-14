@@ -377,7 +377,6 @@ void (*type_init_function_table[])(Variant *) = {
 		&&OPCODE_ASSERT, \
 		&&OPCODE_BREAKPOINT, \
 		&&OPCODE_LINE, \
-		&&OPCODE_HE_NATIVE, \
 		&&OPCODE_END \
 	}; \
 	static_assert(std_size(switch_table_ops) == (OPCODE_END + 1), "Opcodes in jump table aren't the same as opcodes in enum.");
@@ -463,7 +462,7 @@ void (*type_init_function_table[])(Variant *) = {
 #define METHOD_CALL_ON_NULL_VALUE_ERROR(method_pointer) "Cannot call method '" + (method_pointer)->get_name() + "' on a null value."
 #define METHOD_CALL_ON_FREED_INSTANCE_ERROR(method_pointer) "Cannot call method '" + (method_pointer)->get_name() + "' on a previously freed instance."
 
-Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_args, int p_argcount, Callable::CallError &r_err, CallState *p_state) {
+Variant GDScriptFunction::_call_vm(GDScriptInstance *p_instance, const Variant **p_args, int p_argcount, Callable::CallError &r_err, CallState *p_state, const HEGDScriptNative::Frame *p_frame) {
 	GodotProfileZoneScript(this, source, name, name, _initial_line);
 
 	OPCODES_TABLE;
@@ -474,7 +473,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 
 	r_err.error = Callable::CallError::CALL_OK;
 
-	static thread_local int call_depth = 0;
+	int &call_depth = HEGDScriptNative::call_depth;
 	if (unlikely(++call_depth > MAX_CALL_DEPTH)) {
 		call_depth--;
 #ifdef DEBUG_ENABLED
@@ -504,7 +503,15 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 	int ip = 0;
 	int line = _initial_line;
 
-	if (p_state) {
+	if (p_frame) {
+		// Native code stopped here, with the stack ready.
+		stack = p_frame->stack;
+		instruction_args = (Variant **)&stack[_stack_size];
+		line = p_frame->line;
+		ip = p_frame->ip;
+		alloca_size = sizeof(Variant *) * FIXED_ADDRESSES_MAX + sizeof(Variant *) * _instruction_args_size + sizeof(Variant) * _stack_size;
+		defarg = p_frame->default_argument;
+	} else if (p_state) {
 		// Use existing (supplied) state (awaited).
 		stack = (Variant *)p_state->stack.ptr();
 		instruction_args = (Variant **)&p_state->stack.ptr()[sizeof(Variant) * p_state->stack_size]; // `ptr()` to avoid bounds check.
@@ -714,11 +721,6 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 	bool awaited = false;
 	Variant *variant_addresses[ADDR_TYPE_MAX] = { stack, _constants_ptr, p_instance ? p_instance->members.ptr() : nullptr };
 
-	HEGDScriptNative::Context he_context;
-	if (_he_native) {
-		HEGDScriptNative::fill_context(he_context, this, variant_addresses, &line);
-	}
-
 #ifdef DEBUG_ENABLED
 	OPCODE_WHILE(ip < _code_size) {
 		int last_opcode = _code_ptr[ip];
@@ -728,7 +730,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 
 		OPCODE_SWITCH(_code_ptr[ip]) {
 			OPCODE(OPCODE_OPERATOR) {
-				constexpr int _pointer_size = sizeof(Variant::ValidatedOperatorEvaluator) / sizeof(*_code_ptr);
+				constexpr int _pointer_size = sizeof(uint64_t) / sizeof(*_code_ptr);
 				CHECK_SPACE(7 + _pointer_size);
 
 				bool valid;
@@ -3944,11 +3946,6 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 
 					EngineDebugger::get_singleton()->line_poll();
 				}
-			}
-			DISPATCH_OPCODE;
-
-			OPCODE(OPCODE_HE_NATIVE) {
-				ip = _he_native(&he_context, ip);
 			}
 			DISPATCH_OPCODE;
 

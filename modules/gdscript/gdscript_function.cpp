@@ -226,6 +226,10 @@ GDScriptFunction::~GDScriptFunction() {
 
 	return_type.script_type_ref = Ref<Script>();
 
+	if (_he_native) {
+		memdelete(_he_native);
+	}
+
 #ifdef DEBUG_ENABLED
 	MutexLock lock(GDScriptLanguage::get_singleton()->mutex);
 	GDScriptLanguage::get_singleton()->function_list.remove(&function_list);

@@ -99,7 +99,7 @@ static int build_test_library() {
 	{
 		GDScriptTests::GDScriptTestRunner runner("modules/gdscript/tests/scripts", false, false);
 		ERR_FAIL_COND_V(!runner.prepare(), EXIT_FAILURE);
-		compiler.begin(HashSet<String>(), false, 1);
+		compiler.begin(HashSet<String>(), false);
 		ERR_PRINT_OFF;
 		compile_directory(ProjectSettings::get_singleton()->globalize_path("res://").simplify_path());
 		ERR_PRINT_ON;
@@ -114,7 +114,7 @@ static int build_test_library() {
 	const Error err = compiler.build(options, error);
 	ERR_FAIL_COND_V_MSG(err != OK, EXIT_FAILURE, error);
 	const HENativeCompiler::Statistics &statistics = compiler.get_statistics();
-	OS::get_singleton()->print("%s\n", vformat("%d of %d functions have native code (%d of %d instructions).", statistics.native_functions, statistics.functions, statistics.native_instructions, statistics.instructions).utf8().get_data());
+	OS::get_singleton()->print("%s\n", vformat("%d functions have native code (%d instructions).", statistics.functions, statistics.instructions).utf8().get_data());
 	return EXIT_SUCCESS;
 }
 

@@ -155,7 +155,5 @@ void HENativeExportPlugin::_export_files_end() {
 	add_file(HEGDScriptNative::MANIFEST_PATH, data, false);
 	add_shared_object(library_path, Vector<String>());
 
-	print_line(vformat("Native scripts: %d of %d functions, %d%% of their instructions.",
-			int(result->get_value("result", "native_functions", 0)), int(result->get_value("result", "functions", 0)),
-			100 * int(result->get_value("result", "native_instructions", 0)) / MAX(1, int(result->get_value("result", "instructions", 0)))));
+	print_line(vformat("Native scripts: %d functions.", int(result->get_value("result", "functions", 0))));
 }

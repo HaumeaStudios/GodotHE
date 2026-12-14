@@ -309,7 +309,6 @@ public:
 		OPCODE_ASSERT,
 		OPCODE_BREAKPOINT,
 		OPCODE_LINE,
-		OPCODE_HE_NATIVE,
 		OPCODE_END
 	};
 
@@ -347,6 +346,7 @@ private:
 	friend class GDScriptLanguage;
 	friend class HEGDScriptNative;
 	friend class HENativeCompiler;
+	friend struct HEGDScriptNativeOperations;
 
 	StringName name;
 	StringName source;
@@ -424,7 +424,7 @@ private:
 	const GDScriptUtilityFunctions::FunctionPtr *_gds_utilities_ptr = nullptr;
 	const MethodBind *const *_methods_ptr = nullptr;
 	GDScriptFunction **_lambdas_ptr = nullptr;
-	HEGDScriptNative::Function _he_native = nullptr;
+	HEGDScriptNative::Bound *_he_native = nullptr;
 
 #ifdef DEBUG_ENABLED
 	CharString func_cname;
@@ -494,7 +494,14 @@ public:
 	Variant get_constant(int p_idx) const;
 	StringName get_global_name(int p_idx) const;
 
-	Variant call(GDScriptInstance *p_instance, const Variant **p_args, int p_argcount, Callable::CallError &r_err, CallState *p_state = nullptr);
+	_FORCE_INLINE_ Variant call(GDScriptInstance *p_instance, const Variant **p_args, int p_argcount, Callable::CallError &r_err, CallState *p_state = nullptr) {
+		if (_he_native && HEGDScriptNative::is_usable()) {
+			return _call_native(p_instance, p_args, p_argcount, r_err, p_state);
+		}
+		return _call_vm(p_instance, p_args, p_argcount, r_err, p_state);
+	}
+	Variant _call_vm(GDScriptInstance *p_instance, const Variant **p_args, int p_argcount, Callable::CallError &r_err, CallState *p_state = nullptr, const HEGDScriptNative::Frame *p_frame = nullptr);
+	Variant _call_native(GDScriptInstance *p_instance, const Variant **p_args, int p_argcount, Callable::CallError &r_err, CallState *p_state);
 	void debug_get_stack_member_state(int p_line, List<Pair<StringName, int>> *r_stackvars) const;
 
 #ifdef DEBUG_ENABLED
@@ -510,6 +517,7 @@ class GDScriptFunctionState : public RefCounted {
 	GDCLASS(GDScriptFunctionState, RefCounted);
 
 	friend class GDScriptFunction;
+	friend struct HEGDScriptNativeOperations;
 
 	GDScriptFunction *function = nullptr;
 	GDScriptFunction::CallState state;
