@@ -1810,7 +1810,13 @@ void HEMCPTools::_breakpoint_set(const Ref<HEMCPCall> &p_call) {
 		return;
 	}
 	const bool enabled = p_call->arguments.get("enabled", true);
-	EditorDebuggerNode::get_singleton()->set_breakpoint(path, line, enabled);
+	const Ref<Script> script = ResourceLoader::load(path);
+	if (script.is_null()) {
+		p_call->fail(vformat("\"%s\" could not be loaded.", path));
+		return;
+	}
+	// Goes through the script editor, which shows it, remembers it and sends it to the debugger.
+	EditorDebuggerNode::get_singleton()->emit_signal(SNAME("breakpoint_set_in_tree"), script, line - 1, enabled);
 	p_call->finish(vformat("Breakpoint %s at %s:%d.", enabled ? "set" : "removed", path, line));
 }
 
