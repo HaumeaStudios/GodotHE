@@ -547,8 +547,8 @@ bool HEGDScriptNative::is_usable() {
 	if (likely(!EngineDebugger::is_active())) {
 		return true;
 	}
-	const ScriptDebugger *debugger = EngineDebugger::get_script_debugger();
-	return !debugger || (debugger->get_lines_left() <= 0 && debugger->get_breakpoints().is_empty());
+	ScriptDebugger *debugger = EngineDebugger::get_script_debugger();
+	return !debugger || (debugger->get_lines_left() <= 0 && (debugger->get_breakpoints().is_empty() || debugger->is_skipping_breakpoints()));
 #else
 	return true;
 #endif
@@ -595,7 +595,13 @@ void HEGDScriptNative::_check_manifest() {
 		load_library(OS::get_singleton()->get_environment(ENV_TEST_LIBRARY));
 	}
 #endif
-#ifndef TOOLS_ENABLED
+#ifdef TOOLS_ENABLED
+	if (!Engine::get_singleton()->is_editor_hint() && OS::get_singleton()->has_environment(ENV_LIBRARY)) {
+		if (load_library(OS::get_singleton()->get_environment(ENV_LIBRARY)) == OK) {
+			print_verbose(vformat("GDScript: %d native functions available.", functions.size()));
+		}
+	}
+#else
 	if (!FileAccess::exists(MANIFEST_PATH)) {
 		return;
 	}

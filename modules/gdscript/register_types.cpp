@@ -42,6 +42,8 @@
 #include "editor/gdscript_editor_language.h"
 #include "editor/gdscript_highlighter.h"
 #include "editor/gdscript_translation_parser_plugin.h"
+#include "editor/he_native_run.h"
+#include "editor/run/editor_run.h"
 #include "editor/script/script_editor_plugin.h"
 
 #ifndef GDSCRIPT_NO_LSP
@@ -174,6 +176,8 @@ void initialize_gdscript_module(ModuleInitializationLevel p_level) {
 	} else if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
 		memnew(GDScriptEditorLanguage);
 		HEBlueprintView::create_function = &HEBlueprintEditor::create;
+		EditorRun::native_prepare_callback = &HENativeRun::prepare;
+		EditorRun::native_report_callback = &HENativeRun::report;
 
 		GDREGISTER_CLASS(GDScriptSyntaxHighlighter);
 #ifndef GDSCRIPT_NO_LSP

@@ -35,6 +35,7 @@
 #include "editor/editor_interface.h"
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
+#include "editor/run/editor_run.h"
 #include "editor/run/game_view_plugin.h"
 #include "scene/gui/label.h"
 #include "scene/gui/popup_menu.h"
@@ -160,9 +161,25 @@ void EditorPlayModeButton::_about_to_popup() {
 	menu->add_radio_check_item(TTRC("Play in Separate Window"), GameView::PLAY_SEPARATE);
 	menu->set_item_disabled(menu->get_item_index(GameView::PLAY_FLOATING), !EditorNode::get_singleton()->is_multi_window_enabled());
 	menu->set_item_checked(menu->get_item_index(game_view->get_play_mode()), true);
+
+	if (EditorRun::native_prepare_callback) {
+		menu->add_separator(TTRC("Scripts"));
+		menu->add_check_item(TTRC("Run as Native Code"), MENU_NATIVE);
+		menu->set_item_checked(-1, EditorRun::is_native_enabled());
+		menu->set_item_tooltip(-1, TTRC("Compile the scripts before running the project, as exports do."));
+		menu->add_item(TTRC("Report Slow Script Lines"), MENU_NATIVE_REPORT);
+	}
 }
 
 void EditorPlayModeButton::_mode_pressed(int p_mode) {
+	if (p_mode == MENU_NATIVE) {
+		EditorRun::set_native_enabled(!EditorRun::is_native_enabled());
+		return;
+	}
+	if (p_mode == MENU_NATIVE_REPORT) {
+		EditorRun::native_report_callback();
+		return;
+	}
 	GameView::get_singleton()->set_play_mode(GameView::PlayMode(p_mode));
 }
 

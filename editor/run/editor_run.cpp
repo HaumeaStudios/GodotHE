@@ -40,6 +40,14 @@
 #include "main/main.h"
 #include "servers/display/display_server.h"
 
+bool EditorRun::is_native_enabled() {
+	return EditorSettings::get_singleton()->get_project_metadata("debug_options", "he_run_native", false);
+}
+
+void EditorRun::set_native_enabled(bool p_enabled) {
+	EditorSettings::get_singleton()->set_project_metadata("debug_options", "he_run_native", p_enabled);
+}
+
 EditorRun::Status EditorRun::get_status() const {
 	return status;
 }
@@ -158,6 +166,10 @@ Error EditorRun::run(const String &p_scene, const String &p_write_movie, const V
 		for (const String &run_arg : p_run_args) {
 			args.push_back(run_arg);
 		}
+	}
+
+	if (native_prepare_callback) {
+		native_prepare_callback();
 	}
 
 	String exec = OS::get_singleton()->get_executable_path();

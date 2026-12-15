@@ -54,6 +54,7 @@ public:
 	static constexpr const char *LIBRARY_SYMBOL = "he_gdscript_native";
 	static constexpr const char *MANIFEST_PATH = "res://.godot/he_native.cfg";
 
+	static constexpr const char *ENV_LIBRARY = "GODOT_HE_NATIVE_LIBRARY"; // Set by the editor for the game it runs.
 	static constexpr const char *ENV_TEST_LIBRARY = "GODOT_HE_NATIVE_TEST_LIBRARY"; // Only in builds with tests.
 
 	// What native functions and operations return.

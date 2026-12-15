@@ -67,6 +67,12 @@ public:
 	inline static EditorRunInstanceStarting instance_starting_callback = nullptr;
 	inline static EditorRunInstanceRequestScreenshot instance_rq_screenshot_callback = nullptr;
 
+	// Set by the GDScript module.
+	inline static void (*native_prepare_callback)() = nullptr;
+	inline static void (*native_report_callback)() = nullptr;
+	static bool is_native_enabled();
+	static void set_native_enabled(bool p_enabled);
+
 	Status get_status() const;
 	String get_running_scene() const;
 

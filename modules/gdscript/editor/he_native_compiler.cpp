@@ -41,6 +41,7 @@
 #include "core/io/resource_loader.h"
 #include "core/os/os.h"
 #include "core/string/string_builder.h"
+#include "core/string/translation_server.h"
 #include "core/variant/variant_internal.h"
 
 using F = GDScriptFunction;
@@ -676,11 +677,55 @@ String HENativeCompiler::_write_instruction(const GDScriptFunction *p_function, 
 	return operation;
 }
 
+void HENativeCompiler::_find_slow_lines(const GDScriptFunction *p_function, const HEGDScriptNative::Code &p_code) {
+	int line = 0;
+	const uint32_t first = slow_lines.size();
+	for (const HEGDScriptNative::Instruction &instruction : p_code.instructions) {
+		switch (instruction.opcode) {
+			case F::OPCODE_LINE:
+				line = p_function->_code_ptr[instruction.ip + 1];
+				break;
+			case F::OPCODE_OPERATOR:
+			case F::OPCODE_GET_KEYED:
+			case F::OPCODE_SET_KEYED:
+			case F::OPCODE_ITERATE: {
+				bool in_loop = instruction.opcode == F::OPCODE_ITERATE;
+				for (const HEGDScriptNative::Instruction &jump : p_code.instructions) {
+					if (jump.ip > instruction.ip && jump.jump >= 0 && jump.jump <= instruction.ip) {
+						in_loop = true;
+						break;
+					}
+				}
+				SlowLine *slow = nullptr;
+				for (uint32_t i = first; i < slow_lines.size(); i++) {
+					if (slow_lines[i].line == line) {
+						slow = &slow_lines[i];
+						break;
+					}
+				}
+				if (!slow) {
+					SlowLine added;
+					added.path = p_function->get_source();
+					added.function = p_function->get_name();
+					added.line = line;
+					slow_lines.push_back(added);
+					slow = &slow_lines[slow_lines.size() - 1];
+				}
+				slow->operations++;
+				slow->in_loop = slow->in_loop || in_loop;
+			} break;
+			default:
+				break;
+		}
+	}
+}
+
 void HENativeCompiler::_add_function(const GDScriptFunction *p_function, const HEGDScriptNative::Code &p_code) {
 	if (!sources.is_empty() && !sources.has(p_function->get_source())) {
 		return;
 	}
 	statistics.functions++;
+	_find_slow_lines(p_function, p_code);
 	HEGDScriptNative::Key key;
 	memcpy(key.hash, p_code.hash, sizeof(key.hash));
 	if (known.has(key)) {
@@ -807,7 +852,7 @@ Error HENativeCompiler::_write_sources(const String &p_dir, Vector<String> &r_fi
 	return _write_text(p_dir.path_join("library.c"), library.as_string());
 }
 
-static String _get_host_platform() {
+String HENativeCompiler::get_host_platform() {
 #if defined(WINDOWS_ENABLED)
 	return "windows";
 #elif defined(MACOS_ENABLED)
@@ -817,7 +862,7 @@ static String _get_host_platform() {
 #endif
 }
 
-static String _get_host_architecture() {
+String HENativeCompiler::get_host_architecture() {
 	return Engine::get_singleton()->get_architecture_name();
 }
 
@@ -857,7 +902,7 @@ String HENativeCompiler::find_compiler(const String &p_platform, const String &p
 	if (_runs("zig", "version")) {
 		return "zig";
 	}
-	if (p_platform == _get_host_platform() && (p_architecture == _get_host_architecture() || p_platform == "macos")) {
+	if (p_platform == get_host_platform() && (p_architecture == get_host_architecture() || p_platform == "macos")) {
 		for (const char *name : { "clang", "gcc", "cc" }) {
 			if (_runs(name, "--version")) {
 				return name;
@@ -895,7 +940,7 @@ Error HENativeCompiler::build(const Options &p_options, String &r_error) const {
 	String program;
 	if (compiler.get_file() == "vcvarsall.bat") {
 		const String target = p_options.architecture == "arm64" ? "arm64" : "x64";
-		const String host = _get_host_architecture() == "arm64" ? "arm64" : "x64";
+		const String host = get_host_architecture() == "arm64" ? "arm64" : "x64";
 		String script = "@echo off\r\nset VSCMD_SKIP_SENDTELEMETRY=1\r\ncd /d \"%~dp0\"\r\n";
 		script += vformat("call \"%s\" %s >nul\r\nif errorlevel 1 exit /b 1\r\n", compiler.replace_char('/', '\\'), target == host ? target : host + "_" + target);
 		script += "cl /nologo /c /MP /O2 /Oi /GS- /Gy /fp:precise /W1 /TC";
@@ -949,6 +994,49 @@ Error HENativeCompiler::build(const Options &p_options, String &r_error) const {
 		r_error = "Can't write the native scripts library.";
 	}
 	return err;
+}
+
+Error HENativeCompiler::compile_scripts(const PackedStringArray &p_scripts, bool p_release, const Options &p_options, Dictionary &r_result, String &r_error) {
+	const String request_path = p_options.output.get_base_dir().path_join("request.cfg");
+	Ref<ConfigFile> request;
+	request.instantiate();
+	request->set_value("request", "scripts", p_scripts);
+	request->set_value("request", "release", p_release);
+	request->set_value("request", "platform", p_options.platform);
+	request->set_value("request", "architecture", p_options.architecture);
+	request->set_value("request", "output", p_options.output);
+	request->set_value("request", "compiler", p_options.compiler);
+	if (request->save(request_path) != OK) {
+		r_error = TTR("Can't write the compilation request.");
+		return ERR_FILE_CANT_WRITE;
+	}
+
+	// In another process, since the scripts are compiled as the game will do it.
+	List<String> arguments;
+	arguments.push_back("--headless");
+	arguments.push_back("--path");
+	arguments.push_back(ProjectSettings::get_singleton()->globalize_path("res://"));
+	arguments.push_back("--he-compile-gdscript");
+	arguments.push_back(ProjectSettings::get_singleton()->globalize_path(request_path));
+	String log;
+	int exit_code = -1;
+	const Error err = OS::get_singleton()->execute(OS::get_singleton()->get_executable_path(), arguments, &log, &exit_code, true);
+	print_verbose(log);
+
+	Ref<ConfigFile> result;
+	result.instantiate();
+	const bool finished = err == OK && result->load(request_path) == OK && result->has_section("result");
+	DirAccess::remove_absolute(request_path);
+	if (!finished) {
+		r_error = TTR("The compilation of the scripts didn't finish.") + "\n" + log.right(2000);
+		return FAILED;
+	}
+	r_result.clear();
+	for (const String &key : result->get_section_keys("result")) {
+		r_result[key] = result->get_value("result", key);
+	}
+	r_error = r_result.get("error", String());
+	return r_error.is_empty() ? OK : ERR_COMPILATION_FAILED;
 }
 
 int HENativeCompiler::run_request(const String &p_path) {
@@ -1005,6 +1093,14 @@ int HENativeCompiler::run_request(const String &p_path) {
 	result->set_value("result", "failed_scripts", failed);
 	result->set_value("result", "functions", compiler.statistics.functions);
 	result->set_value("result", "instructions", compiler.statistics.instructions);
+	PackedStringArray slow_in_loops;
+	PackedStringArray slow;
+	for (const SlowLine &E : compiler.slow_lines) {
+		const String text = vformat("%s:%d in %s(): %d", E.path, E.line, E.function, E.operations);
+		(E.in_loop ? slow_in_loops : slow).push_back(text);
+	}
+	result->set_value("result", "slow_in_loops", slow_in_loops);
+	result->set_value("result", "slow", slow);
 	result->save(p_path);
 	return err == OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }

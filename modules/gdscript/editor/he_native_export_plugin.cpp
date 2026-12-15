@@ -33,11 +33,9 @@
 #include "../he_native.h"
 #include "he_native_compiler.h"
 
-#include "core/config/project_settings.h"
 #include "core/io/config_file.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
-#include "core/os/os.h"
 #include "editor/export/editor_export_platform.h"
 #include "editor/export/he_export_options.h"
 #include "editor/file_system/editor_paths.h"
@@ -91,51 +89,23 @@ void HENativeExportPlugin::_export_files_end() {
 
 	const String dir = EditorPaths::get_singleton()->get_project_data_dir().path_join("he/native");
 	DirAccess::make_dir_recursive_absolute(dir);
-	const String request_path = dir.path_join("request.cfg");
 	const String library_path = dir.path_join(library_name);
-
-	Ref<ConfigFile> request;
-	request.instantiate();
-	request->set_value("request", "scripts", scripts);
-	request->set_value("request", "release", release);
-	request->set_value("request", "platform", platform_name);
-	request->set_value("request", "architecture", architecture);
-	request->set_value("request", "output", library_path);
-	request->set_value("request", "compiler", EDITOR_GET("export/he_native/compiler"));
-	if (request->save(request_path) != OK) {
-		_warn(TTR("Can't write the compilation request. Scripts will run in the virtual machine."));
-		return;
-	}
 	if (FileAccess::exists(library_path)) {
 		DirAccess::remove_absolute(library_path);
 	}
 
-	// In another process, since the scripts are compiled as the exported game will do it.
-	List<String> arguments;
-	arguments.push_back("--headless");
-	arguments.push_back("--path");
-	arguments.push_back(ProjectSettings::get_singleton()->globalize_path("res://"));
-	arguments.push_back("--he-compile-gdscript");
-	arguments.push_back(ProjectSettings::get_singleton()->globalize_path(request_path));
-	String log;
-	int exit_code = -1;
-	const Error err = OS::get_singleton()->execute(OS::get_singleton()->get_executable_path(), arguments, &log, &exit_code, true);
-	print_verbose(log);
-
-	Ref<ConfigFile> result;
-	result.instantiate();
-	const bool finished = err == OK && result->load(request_path) == OK && result->has_section("result");
-	DirAccess::remove_absolute(request_path);
-	if (!finished) {
-		_warn(TTR("The compilation of the scripts didn't finish. They will run in the virtual machine.") + "\n" + log.right(2000));
-		return;
-	}
-	const String error = result->get_value("result", "error", String());
-	if (!error.is_empty()) {
+	HENativeCompiler::Options options;
+	options.compiler = EDITOR_GET("export/he_native/compiler");
+	options.platform = platform_name;
+	options.architecture = architecture;
+	options.output = library_path;
+	Dictionary result;
+	String error;
+	if (HENativeCompiler::compile_scripts(scripts, release, options, result, error) != OK) {
 		_warn(error + "\n" + TTR("Scripts will run in the virtual machine."));
 		return;
 	}
-	const int failed = result->get_value("result", "failed_scripts", 0);
+	const int failed = result.get("failed_scripts", 0);
 	if (failed > 0) {
 		_warn(vformat(TTR("%d scripts have errors and won't have native code."), failed));
 	}
@@ -155,5 +125,5 @@ void HENativeExportPlugin::_export_files_end() {
 	add_file(HEGDScriptNative::MANIFEST_PATH, data, false);
 	add_shared_object(library_path, Vector<String>());
 
-	print_line(vformat("Native scripts: %d functions.", int(result->get_value("result", "functions", 0))));
+	print_line(vformat("Native scripts: %d functions.", int(result.get("functions", 0))));
 }

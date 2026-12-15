@@ -72,6 +72,11 @@ public:
 class EditorPlayModeButton : public MenuButton {
 	GDCLASS(EditorPlayModeButton, MenuButton);
 
+	enum {
+		MENU_NATIVE = 100,
+		MENU_NATIVE_REPORT,
+	};
+
 	void _about_to_popup();
 	void _mode_pressed(int p_mode);
 

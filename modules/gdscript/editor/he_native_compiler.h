@@ -52,6 +52,15 @@ public:
 	};
 
 private:
+	// Operations of a line that are done without knowing the types.
+	struct SlowLine {
+		String path;
+		String function;
+		int line = 0;
+		int operations = 0;
+		bool in_loop = false;
+	};
+
 	struct Compiled {
 		String name;
 		uint64_t hash[2] = {};
@@ -63,9 +72,11 @@ private:
 	HashSet<String> sources; // Empty to collect everything.
 	HashSet<HEGDScriptNative::Key, HEGDScriptNative::KeyHasher> known;
 	LocalVector<Compiled> compiled;
+	LocalVector<SlowLine> slow_lines;
 	Statistics statistics;
 
 	static void _collect(const GDScriptFunction *p_function, const HEGDScriptNative::Code &p_code);
+	void _find_slow_lines(const GDScriptFunction *p_function, const HEGDScriptNative::Code &p_code);
 	void _add_function(const GDScriptFunction *p_function, const HEGDScriptNative::Code &p_code);
 	static String _write_instruction(const GDScriptFunction *p_function, const HEGDScriptNative::Code &p_code, const HEGDScriptNative::Instruction &p_instruction);
 	static String _get_prelude();
@@ -81,6 +92,11 @@ public:
 	bool has_functions() const { return !compiled.is_empty(); }
 	const Statistics &get_statistics() const { return statistics; }
 	Error build(const Options &p_options, String &r_error) const;
+
+	// Compiles scripts in another process. The result has the keys that `run_request` writes.
+	static Error compile_scripts(const PackedStringArray &p_scripts, bool p_release, const Options &p_options, Dictionary &r_result, String &r_error);
+	static String get_host_platform();
+	static String get_host_architecture();
 
 	// Entry point of `--he-compile-gdscript`.
 	static int run_request(const String &p_path);
