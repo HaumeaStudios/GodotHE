@@ -211,6 +211,10 @@ func go(amount):
 		const HEBlueprint::GraphNode &conditional = blueprint.get_graphs()[0].nodes[entry.branches[0].statements[1]];
 		REQUIRE(conditional.branches.size() == 3);
 		CHECK(conditional.branches[0].inline_body);
+		HEBlueprint comments;
+		CHECK(comments.set_source("func f():\n\t# Above.\n\tif f(): # Header.\n\t\tf() # Inside.\n") == OK);
+		CHECK(comments.get_graphs()[0].nodes[1].comment == "Above.\nHeader.");
+		CHECK(comments.get_graphs()[0].nodes[comments.get_graphs()[0].nodes[1].branches[0].statements[0]].comment == "Inside.");
 		CHECK_FALSE(conditional.branches[2].present);
 		CHECK(blueprint.get_graphs()[1].nodes[0].branches[0].pass_start >= 0);
 	}

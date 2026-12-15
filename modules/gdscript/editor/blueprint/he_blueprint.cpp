@@ -727,6 +727,17 @@ struct HEBlueprintBuilder {
 			set_function(signature, current_class->get_member(name).function);
 			return signature;
 		}
+		if (name == SNAME("emit") && callee->base->type == P::Node::IDENTIFIER) {
+			const StringName &signal_name = static_cast<const P::IdentifierNode *>(callee->base)->name;
+			if (current_class && current_class->has_member(signal_name) && current_class->get_member(signal_name).type == P::ClassNode::Member::SIGNAL) {
+				signature.known = true;
+				for (const P::ParameterNode *parameter : current_class->get_member(signal_name).signal->parameters) {
+					signature.names.push_back(parameter->identifier->name);
+					signature.types.push_back(_get_type(parameter->type_constraint));
+				}
+				return signature;
+			}
+		}
 		const P::DataType &type = callee->base->type_constraint;
 		if (type.kind == P::DataType::BUILTIN && Variant::has_builtin_method(type.builtin_type, name)) {
 			signature.set(Variant::get_builtin_method_info(type.builtin_type, name));
@@ -1078,8 +1089,14 @@ struct HEBlueprintBuilder {
 			node(id).comment = get_comment(previous_end, span.start, span.end);
 			set_block(node(id).block_start, node(id).block_end, node(id).own_lines, span.start, span.end);
 			node(p_node).branches[p_branch].statements.push_back(id);
+			const int comments_start = previous_end;
 			previous_end = span.end;
 			add_statement(id, statements[i]);
+			if (!node(id).branches.is_empty()) {
+				// What follows the last line belongs to the statements inside.
+				const HEBlueprint::Branch &block = node(id).branches[0];
+				node(id).comment = get_comment(comments_start, span.start, block.inline_body ? span.start : block.colon + 1);
+			}
 		}
 	}
 
@@ -1672,10 +1689,8 @@ Error HEBlueprint::insert_statement(int p_graph, int p_node, int p_branch, int p
 		return FAILED;
 	}
 	const Branch branch = graphs[p_graph].nodes[p_node].branches[p_branch];
-	bool expand = branch.inline_body;
-	for (const int statement : branch.statements) {
-		expand = expand || !graphs[p_graph].nodes[statement].own_lines;
-	}
+	const int neighbor = branch.statements.is_empty() ? -1 : branch.statements[CLAMP(p_index - 1, 0, int(branch.statements.size()) - 1)];
+	const bool expand = branch.inline_body || (neighbor >= 0 && !graphs[p_graph].nodes[neighbor].own_lines);
 	if (branch.present && expand && _expand_branch(p_graph, p_node, p_branch) != OK) {
 		return FAILED;
 	}
@@ -1805,10 +1820,8 @@ Error HEBlueprint::move_statement(int p_graph, int p_statement, int p_node, int 
 	}
 	{
 		const Branch branch = graphs[p_graph].nodes[p_node].branches[p_branch];
-		bool expand = branch.inline_body;
-		for (const int statement : branch.statements) {
-			expand = expand || !graphs[p_graph].nodes[statement].own_lines;
-		}
+		const int neighbor = branch.statements.is_empty() ? -1 : branch.statements[CLAMP(p_index - 1, 0, int(branch.statements.size()) - 1)];
+		const bool expand = branch.inline_body || (neighbor >= 0 && !graphs[p_graph].nodes[neighbor].own_lines);
 		if (branch.present && expand && _expand_branch(p_graph, p_node, p_branch) != OK) {
 			return restore();
 		}

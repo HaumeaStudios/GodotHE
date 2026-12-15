@@ -66,6 +66,7 @@
 #include "editor/run/editor_run_bar.h"
 #include "editor/scene/editor_scene_tabs.h"
 #include "editor/script/find_in_files.h"
+#include "editor/script/he_blueprint_view.h"
 #include "editor/script/script_editor_base.h"
 #include "editor/script/script_editor_navigation_marker.h"
 #include "editor/script/script_text_editor.h"
@@ -2484,6 +2485,10 @@ bool DocumentEditorContainer::edit(const Ref<Resource> &p_resource, int p_line, 
 		return false;
 	}
 
+	if (blueprint_button && p_line >= 0) {
+		blueprint_button->set_pressed(false); // The line is in the text.
+	}
+
 	Ref<Script> scr = p_resource;
 
 	// Don't open dominant script if using an external editor.
@@ -3792,6 +3797,16 @@ void ScriptEditor::rename_symbol(const String &p_symbol, const EditorLanguage::L
 	callable_mp(name_edit, &LineEdit::select_all).call_deferred();
 }
 
+void DocumentEditorContainer::_update_blueprint() {
+	ScriptEditorBase *editor = _get_current_editor();
+	const bool available = editor && blueprint_view->handles(editor);
+	const bool active = available && blueprint_button->is_pressed();
+	blueprint_button->set_disabled(!available);
+	blueprint_view->set_visible(active);
+	tab_container->set_visible(!active);
+	blueprint_view->edit(active ? editor : nullptr);
+}
+
 void DocumentEditorContainer::_update_selected_editor_menu() {
 	for (ScriptEditorBase::EditMenusBase *editor_menu : editor_menus) {
 		editor_menu->set_visible(editor_menu->handles(_get_current_editor()));
@@ -4233,7 +4248,22 @@ DocumentEditorContainer::DocumentEditorContainer(bool p_is_main_editor, const St
 	script_name_button_hbox->add_child(script_name_button_right_spacer);
 
 	if (config_section == "ScriptEditor") {
-		menu_hb->add_child(EditorHEButton::create(TTRC("Blueprint"), SNAME("VisualShader"), "Blueprints"));
+		blueprint_button = EditorHEButton::create(TTRC("Blueprint"), SNAME("VisualShader"), String());
+		blueprint_button->set_tooltip_text(TTRC("Edit the script as a graph."));
+		blueprint_button->set_accessibility_name(TTRC("Blueprint"));
+		menu_hb->add_child(blueprint_button);
+		if (HEBlueprintView::create_function) {
+			blueprint_view = HEBlueprintView::create_function();
+			blueprint_view->set_v_size_flags(SIZE_EXPAND_FILL);
+			blueprint_view->hide();
+			code_editor_container->add_child(blueprint_view);
+			blueprint_button->set_toggle_mode(true);
+			blueprint_button->connect(SceneStringName(toggled), callable_mp(this, &DocumentEditorContainer::_update_blueprint).unbind(1));
+			tab_container->connect("tab_changed", callable_mp(this, &DocumentEditorContainer::_update_blueprint).unbind(1), CONNECT_DEFERRED);
+			tab_container->connect("child_order_changed", callable_mp(this, &DocumentEditorContainer::_update_blueprint), CONNECT_DEFERRED);
+		} else {
+			blueprint_button->hide();
+		}
 	}
 	site_search = memnew(Button);
 	site_search->set_theme_type_variation(SceneStringName(FlatButton));

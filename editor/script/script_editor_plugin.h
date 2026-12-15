@@ -43,6 +43,7 @@ class CodeTextEditor;
 class EditorFileDialog;
 class EditorHelpSearch;
 class FilterLineEdit;
+class HEBlueprintView;
 class HSplitContainer;
 class ItemList;
 class TabContainer;
@@ -248,6 +249,8 @@ class DocumentEditorContainer : public MarginContainer {
 	DocumentOutline *document_outline = nullptr;
 	VSplitContainer *list_split = nullptr;
 	TabContainer *tab_container = nullptr;
+	Button *blueprint_button = nullptr;
+	HEBlueprintView *blueprint_view = nullptr;
 	AcceptDialog *error_dialog = nullptr;
 	ConfirmationDialog *erase_tab_confirm = nullptr;
 	FindReplaceBar *find_replace_bar = nullptr;
@@ -346,6 +349,7 @@ class DocumentEditorContainer : public MarginContainer {
 	void _live_auto_reload_running_scripts();
 
 	void _update_selected_editor_menu();
+	void _update_blueprint();
 
 	void _add_callback(Object *p_obj, const String &p_function, const PackedStringArray &p_args);
 	void _res_saved_callback(const Ref<Resource> &p_res);
