@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import os
+import re
 import shutil
 import struct
 import sys
@@ -23,7 +24,9 @@ def check_no_symbols(path):
         data = file.read()
     pe = struct.unpack_from("<I", data, 0x3C)[0]
     symbols, symbol_count = struct.unpack_from("<II", data, pe + 12)
-    if symbols or symbol_count or (b"RSDS" in data and b".pdb\0" in data.lower()):
+    # Signature, GUID, age and path of the PDB. The engine has those strings on their own too.
+    codeview = re.search(rb"RSDS.{20}[^\0]{1,1024}\.pdb\0", data, re.DOTALL | re.IGNORECASE)
+    if symbols or symbol_count or codeview:
         raise SystemExit(f"{path} contains debug symbols, build it with debug_symbols=no.")
 
 
