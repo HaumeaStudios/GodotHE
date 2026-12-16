@@ -1060,6 +1060,10 @@ void DockShortcutHandler::shortcut_input(const Ref<InputEvent> &p_event) {
 	for (EditorDock *dock : EditorDockManager::get_singleton()->all_docks) {
 		const Ref<Shortcut> &dock_shortcut = dock->get_dock_shortcut();
 		if (dock_shortcut.is_valid() && dock_shortcut->matches_event(p_event)) {
+			if (EditorNode::get_editor_main_screen()->is_screen_empty(dock)) {
+				get_viewport()->set_input_as_handled();
+				break;
+			}
 			bool was_visible = dock->is_visible();
 			if (!dock->transient || dock->is_open) {
 				EditorDockManager::get_singleton()->force_focus_dock(dock);

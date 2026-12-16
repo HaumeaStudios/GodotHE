@@ -458,6 +458,7 @@ private:
 	bool convert_old = false;
 	bool immediate_dialog_confirmed = false;
 	bool restoring_scenes = false;
+	bool keep_main_screen = false; // Don't show the scene when it is opened.
 	bool settings_overrides_changed = false;
 	bool unsaved_cache = false;
 
@@ -1037,6 +1038,7 @@ public:
 	void reload_instances_with_path_in_edited_scenes();
 
 	bool is_exiting() const { return exiting; }
+	bool is_editor_layout_loaded() const { return load_editor_layout_done; }
 
 	Dictionary drag_resource(const Ref<Resource> &p_res, Control *p_from);
 	Dictionary drag_files_and_dirs(const Vector<String> &p_paths, Control *p_from);

@@ -1727,7 +1727,9 @@ void EditorNode::_reload_modified_scenes() {
 			editor_data.set_edited_scene(i);
 			_remove_edited_scene(false);
 
+			keep_main_screen = true;
 			Error err = open_scene(filename);
+			keep_main_screen = false;
 			if (err != OK) {
 				ERR_PRINT(vformat("Failed to load scene: %s", filename));
 			}
@@ -1830,7 +1832,10 @@ Error EditorNode::load_scene_or_resource(const String &p_path, bool p_ignore_bro
 		if (!p_change_scene_tab_if_already_open && EditorNode::get_singleton()->is_scene_open(p_path)) {
 			return OK;
 		}
-		return EditorNode::get_singleton()->open_scene(p_path, p_ignore_broken_deps);
+		keep_main_screen = !p_change_scene_tab_if_already_open;
+		const Error err = open_scene(p_path, p_ignore_broken_deps);
+		keep_main_screen = false;
+		return err;
 	}
 	return EditorNode::get_singleton()->load_resource(p_path, p_ignore_broken_deps);
 }
@@ -5046,6 +5051,7 @@ int EditorNode::new_scene() {
 	}
 
 	editor_data.clear_editor_states();
+	scene_tabs->show_scene_screen();
 	scene_tabs->update_scene_tabs();
 	return idx;
 }
@@ -5172,6 +5178,9 @@ Error EditorNode::open_scene(const String &p_scene, bool p_ignore_broken_deps, b
 		for (int i = 0; i < editor_data.get_edited_scene_count(); i++) {
 			if (editor_data.get_scene_path(i) == lpath) {
 				_set_current_scene(i);
+				if (!keep_main_screen) {
+					scene_tabs->show_scene_screen();
+				}
 				scene_tabs->update_scene_tabs();
 				return OK;
 			}
@@ -5209,6 +5218,9 @@ Error EditorNode::open_scene(const String &p_scene, bool p_ignore_broken_deps, b
 		EditorUndoRedoManager::get_singleton()->set_history_as_unsaved(editor_data.get_current_edited_scene_history_id());
 	}
 
+	if (!keep_main_screen) {
+		scene_tabs->show_scene_screen();
+	}
 	_update_title();
 	return OK;
 }
@@ -6613,6 +6625,7 @@ void EditorNode::_load_editor_layout() {
 		ep.step(TTR("Editor layout ready."), 5, true);
 	}
 	load_editor_layout_done = true;
+	scene_tabs->queue_update();
 }
 
 void EditorNode::_save_central_editor_layout_to_config(Ref<ConfigFile> p_config_file) {

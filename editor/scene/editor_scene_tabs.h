@@ -34,6 +34,7 @@
 #include "scene/gui/margin_container.h"
 
 class Button;
+class EditorDock;
 class HBoxContainer;
 class MenuButton;
 class Panel;
@@ -82,11 +83,17 @@ private:
 	bool selected_is_document = false;
 	bool update_queued = false;
 
+	// The view, 2D or 3D, that each scene was last seen in. By history, since it identifies open scenes.
+	HashMap<int, EditorDock *> scene_views;
+	int viewed_scene = -1;
+
+	EditorDock *_get_current_view() const;
+	EditorDock *_get_scene_view() const;
+	void _restore_scene_view(int p_scene, bool p_3d);
 	bool _is_document_tab(int p_tab) const;
 	void _scene_tab_selected(int p_tab);
 	void _scene_tab_clicked(int p_tab);
 	void _scene_list_selected(int p_tab);
-	void _show_scene_screen();
 	void _document_menu_option(int p_option);
 	void _update_document_tabs(int p_scene_count);
 	void _queued_update();
@@ -131,6 +138,7 @@ public:
 
 	void update_scene_tabs();
 	void queue_update();
+	void show_scene_screen();
 	void add_resource_document(const Ref<Resource> &p_resource);
 
 	EditorSceneTabs();

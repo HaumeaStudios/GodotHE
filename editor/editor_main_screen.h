@@ -58,6 +58,7 @@ private:
 	Vector<EditorPlugin *> editor_table;
 #endif
 	void _on_tab_changed(int p_tab);
+	void _select_relative(int p_step);
 
 protected:
 	void _notification(int p_what);
@@ -74,6 +75,9 @@ public:
 	void add_main_plugin(EditorPlugin *p_editor);
 	void remove_main_plugin(EditorPlugin *p_editor);
 #endif
+
+	// A screen with nothing to show: no script open, or no game running.
+	bool is_screen_empty(const Control *p_screen) const;
 
 	void select_next();
 	void select_prev();

@@ -77,6 +77,7 @@ void EditorSceneTabs::_notification(int p_what) {
 			FileSystemDock::get_singleton()->connect("file_removed", callable_mp(this, &EditorSceneTabs::queue_update).unbind(1));
 			FileSystemDock::get_singleton()->connect("folder_removed", callable_mp(this, &EditorSceneTabs::queue_update).unbind(1));
 			InspectorDock::get_inspector_singleton()->connect("edited_object_changed", callable_mp(this, &EditorSceneTabs::queue_update));
+			EditorNode::get_singleton()->connect("scene_changed", callable_mp(this, &EditorSceneTabs::queue_update));
 			queue_update();
 		} break;
 
@@ -118,6 +119,7 @@ void EditorSceneTabs::_scene_tab_changed(int p_tab) {
 	}
 
 	emit_signal("tab_changed", p_tab);
+	queue_update();
 }
 
 bool EditorSceneTabs::_is_document_tab(int p_tab) const {
@@ -132,8 +134,7 @@ void EditorSceneTabs::_scene_tab_clicked(int p_tab) {
 	if (_is_document_tab(p_tab)) {
 		document_tabs->activate(documents[p_tab - built_scene_count]);
 	} else {
-		document_tabs->clear_active_resource();
-		_show_scene_screen();
+		show_scene_screen();
 	}
 	queue_update();
 }
@@ -143,15 +144,70 @@ void EditorSceneTabs::_scene_list_selected(int p_tab) {
 	_scene_tab_clicked(p_tab);
 }
 
-void EditorSceneTabs::_show_scene_screen() {
-	Control *screen = EditorNode::get_singleton()->get_editor_main_screen()->get_current_tab_control();
-	if (screen == CanvasItemEditor::get_singleton() || screen == Node3DEditor::get_singleton()) {
+EditorDock *EditorSceneTabs::_get_current_view() const {
+	const Control *screen = EditorNode::get_singleton()->get_editor_main_screen()->get_current_tab_control();
+	if (screen == CanvasItemEditor::get_singleton()) {
+		return CanvasItemEditor::get_singleton();
+	}
+	return screen == Node3DEditor::get_singleton() ? Node3DEditor::get_singleton() : nullptr;
+}
+
+EditorDock *EditorSceneTabs::_get_scene_view() const {
+	const EditorData &editor_data = EditorNode::get_editor_data();
+	EditorDock *const *view = scene_views.getptr(editor_data.get_scene_history_id(editor_data.get_edited_scene()));
+	if (view) {
+		return *view;
+	}
+
+	// The first node which is only in one of the views tells what the scene is.
+	LocalVector<const Node *> pending;
+	if (EditorNode::get_singleton()->get_edited_scene()) {
+		pending.push_back(EditorNode::get_singleton()->get_edited_scene());
+	}
+	for (uint32_t i = 0; i < pending.size(); i++) {
+		const Node *node = pending[i];
+		if (Object::cast_to<Node3D>(node)) {
+			return Node3DEditor::get_singleton();
+		}
+		if (Object::cast_to<CanvasItem>(node)) {
+			return CanvasItemEditor::get_singleton();
+		}
+		for (int j = 0; j < node->get_child_count(); j++) {
+			pending.push_back(node->get_child(j));
+		}
+	}
+
+	EditorDock *current = _get_current_view();
+	return current ? current : CanvasItemEditor::get_singleton();
+}
+
+void EditorSceneTabs::show_scene_screen() {
+	document_tabs->clear_active_resource();
+	queue_update();
+	const EditorData &editor_data = EditorNode::get_editor_data();
+	EditorDock *view = _get_scene_view();
+	const int scene = editor_data.get_scene_history_id(editor_data.get_edited_scene());
+	if (viewed_scene != scene) {
+		// The nodes that were selected in the scene are edited again, which shows their view.
+		EditorNode::get_singleton()->get_editor_selection()->update();
+		callable_mp(this, &EditorSceneTabs::_restore_scene_view).call_deferred(scene, view == Node3DEditor::get_singleton());
+	}
+	viewed_scene = scene;
+	scene_views[viewed_scene] = view;
+	if (view != _get_current_view()) {
+		EditorDockManager::get_singleton()->force_focus_dock(view);
+	}
+}
+
+void EditorSceneTabs::_restore_scene_view(int p_scene, bool p_3d) {
+	EditorDock *view = p_3d ? static_cast<EditorDock *>(Node3DEditor::get_singleton()) : CanvasItemEditor::get_singleton();
+	EditorDock *current = _get_current_view();
+	if (p_scene != viewed_scene || !current) {
 		return;
 	}
-	if (Object::cast_to<Node3D>(EditorNode::get_singleton()->get_edited_scene())) {
-		EditorDockManager::get_singleton()->force_focus_dock(Node3DEditor::get_singleton());
-	} else {
-		EditorDockManager::get_singleton()->force_focus_dock(CanvasItemEditor::get_singleton());
+	scene_views[p_scene] = view;
+	if (current != view) {
+		EditorDockManager::get_singleton()->force_focus_dock(view);
 	}
 }
 
@@ -503,16 +559,30 @@ void EditorSceneTabs::queue_update() {
 
 void EditorSceneTabs::_queued_update() {
 	update_queued = false;
-	if (!EditorNode::get_singleton()->is_exiting()) {
-		update_scene_tabs();
+	EditorNode *editor = EditorNode::get_singleton();
+	if (editor->is_exiting()) {
+		return;
 	}
+	if (editor->is_editor_layout_loaded()) {
+		const EditorMainScreen *main_screen = editor->get_editor_main_screen();
+		const EditorData &editor_data = EditorNode::get_editor_data();
+		const int scene = editor_data.get_scene_history_id(editor_data.get_edited_scene());
+		EditorDock *view = _get_current_view();
+		if (main_screen->is_screen_empty(main_screen->get_current_tab_control()) || (view && viewed_scene >= 0 && viewed_scene != scene)) {
+			show_scene_screen();
+		} else if (view) {
+			viewed_scene = scene;
+			scene_views[scene] = view;
+		}
+	}
+	update_scene_tabs();
 }
 
 void EditorSceneTabs::add_resource_document(const Ref<Resource> &p_resource) {
 	const String extension = p_resource.is_valid() ? p_resource->get_path().get_extension() : String();
 	if ((extension == "tres" || extension == "res") && EditorMainArea::is_script_editor_fullscreen() && !Object::cast_to<Script>(p_resource.ptr())) {
 		// The inspector is hidden while the script editor is fullscreen.
-		_show_scene_screen();
+		show_scene_screen();
 	}
 	if (document_tabs->add_resource(p_resource)) {
 		queue_update();
@@ -568,8 +638,7 @@ Dictionary EditorSceneTabs::_get_context_data(int p_current_tab) {
 }
 
 void EditorSceneTabs::_global_menu_scene(const Variant &p_tag) {
-	int idx = (int)p_tag;
-	scene_tabs->set_current_tab(idx);
+	_scene_list_selected((int)p_tag);
 }
 
 void EditorSceneTabs::_global_menu_new_window(const Variant &p_tag) {
@@ -587,14 +656,11 @@ void EditorSceneTabs::shortcut_input(const Ref<InputEvent> &p_event) {
 	}
 
 	if (ED_IS_SHORTCUT("editor/next_tab", p_event)) {
-		int next_tab = EditorNode::get_editor_data().get_edited_scene() + 1;
-		next_tab %= EditorNode::get_editor_data().get_edited_scene_count();
-		set_current_tab(next_tab);
+		_scene_list_selected((scene_tabs->get_current_tab() + 1) % scene_tabs->get_tab_count());
 		accept_event();
 	} else if (ED_IS_SHORTCUT("editor/prev_tab", p_event)) {
-		int next_tab = EditorNode::get_editor_data().get_edited_scene() - 1;
-		next_tab = next_tab >= 0 ? next_tab : EditorNode::get_editor_data().get_edited_scene_count() - 1;
-		set_current_tab(next_tab);
+		const int previous_tab = scene_tabs->get_current_tab() - 1;
+		_scene_list_selected(previous_tab >= 0 ? previous_tab : scene_tabs->get_tab_count() - 1);
 		accept_event();
 	} else {
 		const Callable custom_callback = EditorContextMenuPluginManager::get_singleton()->match_custom_shortcut(EditorContextMenuPlugin::CONTEXT_SLOT_SCENE_TABS, p_event);

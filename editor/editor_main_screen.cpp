@@ -35,7 +35,10 @@
 #include "editor/docks/editor_dock_manager.h"
 #include "editor/editor_node.h"
 #include "editor/plugins/editor_plugin.h"
+#include "editor/run/editor_run_bar.h"
+#include "editor/run/game_view_plugin.h"
 #include "editor/scene/3d/node_3d_editor_plugin.h"
+#include "editor/script/script_editor_plugin.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
 
@@ -135,26 +138,33 @@ bool EditorMainScreen::can_switch_dock() const {
 	return dock->is_allow_switch_screen();
 }
 
-void EditorMainScreen::select_next() {
-	if (get_tab_count() == 0) {
-		return;
+bool EditorMainScreen::is_screen_empty(const Control *p_screen) const {
+	if (!p_screen || !is_ancestor_of(p_screen)) {
+		return false;
 	}
-	if (get_current_tab() < get_tab_count() - 1) {
-		set_current_tab(get_current_tab() + 1);
-	} else {
-		set_current_tab(0);
+	if (p_screen == ScriptEditor::get_singleton()) {
+		return !ScriptEditor::get_singleton()->get_script_container()->get_active_editor();
+	}
+	return p_screen == GameView::get_dock() && !EditorRunBar::get_singleton()->is_playing();
+}
+
+void EditorMainScreen::_select_relative(int p_step) {
+	const int count = get_tab_count();
+	for (int i = 1; i < count; i++) {
+		const int tab = Math::posmod(get_current_tab() + i * p_step, count);
+		if (!is_screen_empty(get_tab_control(tab))) {
+			set_current_tab(tab);
+			return;
+		}
 	}
 }
 
+void EditorMainScreen::select_next() {
+	_select_relative(1);
+}
+
 void EditorMainScreen::select_prev() {
-	if (get_tab_count() == 0) {
-		return;
-	}
-	if (get_current_tab() > 0) {
-		set_current_tab(get_current_tab() - 1);
-	} else {
-		set_current_tab(get_tab_count() - 1);
-	}
+	_select_relative(-1);
 }
 
 #ifndef DISABLE_DEPRECATED
