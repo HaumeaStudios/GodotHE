@@ -30,8 +30,12 @@
 
 #include "he_native_compiler.h"
 
-#include "../gdscript.h"
+#include "../gdscript_analyzer.h"
+#include "../gdscript_cache.h"
+#include "../gdscript_compiler.h"
 #include "../gdscript_function.h"
+#include "../he_native_data.h"
+#include "he_script_outline.h"
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
@@ -43,6 +47,7 @@
 #include "core/string/string_builder.h"
 #include "core/string/translation_server.h"
 #include "core/variant/variant_internal.h"
+#include "core/variant/variant_parser.h"
 
 using F = GDScriptFunction;
 
@@ -533,11 +538,13 @@ INLINE int dynamic_not(P d, P a, P b) {
 	return code;
 }
 
-String HENativeCompiler::_write_instruction(const GDScriptFunction *p_function, const HEGDScriptNative::Code &p_code, const HEGDScriptNative::Instruction &p_instruction) {
+String HENativeCompiler::_write_instruction(const GDScriptFunction *p_function, const HEGDScriptNative::Code &p_code, const HEGDScriptNative::Instruction &p_instruction) const {
 	const int *code = p_function->_code_ptr + p_instruction.ip;
 	const int ip = p_instruction.ip;
 	const auto pointer = [&](int p_operand) { return _pointer(code[p_operand]); };
 	const String jump = vformat("goto L%d;", p_instruction.jump);
+	// Only an error in debug builds.
+	const String check = release ? String("(void)oob;}") : vformat("if(oob) VM(%d)}", ip);
 
 	// Everything that is not written here is done by the engine.
 	String operation = "{int32_t r;";
@@ -575,9 +582,9 @@ String HENativeCompiler::_write_instruction(const GDScriptFunction *p_function, 
 		case F::OPCODE_TYPE_TEST_BUILTIN:
 			return vformat("set_bool(%s,T%s==%d);", pointer(1), pointer(2), code[3]);
 		case F::OPCODE_SET_INDEXED_VALIDATED:
-			return vformat("{uint8_t oob=0;p->indexed_setters[p->code[%d]](%s,I%s,%s,&oob);if(oob) VM(%d)}", ip + 4, pointer(1), pointer(2), pointer(3), ip);
+			return vformat("{uint8_t oob=0;p->indexed_setters[p->code[%d]](%s,I%s,%s,&oob);", ip + 4, pointer(1), pointer(2), pointer(3)) + check;
 		case F::OPCODE_GET_INDEXED_VALIDATED:
-			return vformat("{uint8_t oob=0;p->indexed_getters[p->code[%d]](%s,I%s,%s,&oob);if(oob) VM(%d)}", ip + 4, pointer(1), pointer(2), pointer(3), ip);
+			return vformat("{uint8_t oob=0;p->indexed_getters[p->code[%d]](%s,I%s,%s,&oob);", ip + 4, pointer(1), pointer(2), pointer(3)) + check;
 		case F::OPCODE_SET_NAMED_VALIDATED: {
 			const HEGDScriptNative::Component component = HEGDScriptNative::get_component(p_function, HEGDScriptNative::OPERAND_SETTER, code[3]);
 			if (component.kind == HEGDScriptNative::Component::KIND_INT32) {
@@ -783,14 +790,19 @@ void HENativeCompiler::_add_function(const GDScriptFunction *p_function, const H
 void HENativeCompiler::_collect(const GDScriptFunction *p_function, const HEGDScriptNative::Code &p_code) {
 	if (singleton) {
 		singleton->_add_function(p_function, p_code);
+		if (singleton->keep_codes) {
+			singleton->codes[p_function] = p_code;
+		}
 	}
 }
 
-void HENativeCompiler::begin(const HashSet<String> &p_sources, bool p_release) {
+void HENativeCompiler::begin(const HashSet<String> &p_sources, bool p_release, bool p_keep_codes, bool p_lines) {
 	ERR_FAIL_COND(singleton);
 	singleton = this;
+	release = p_release;
+	keep_codes = p_keep_codes;
 	sources = p_sources;
-	HEGDScriptNative::set_collector(_collect, p_release);
+	HEGDScriptNative::set_collector(_collect, p_release, p_lines);
 }
 
 void HENativeCompiler::end() {
@@ -1006,6 +1018,9 @@ Error HENativeCompiler::compile_scripts(const PackedStringArray &p_scripts, bool
 	request->set_value("request", "architecture", p_options.architecture);
 	request->set_value("request", "output", p_options.output);
 	request->set_value("request", "compiler", p_options.compiler);
+	request->set_value("request", "only_native", p_options.only_native);
+	request->set_value("request", "lines", p_options.lines);
+	request->set_value("request", "built_in_scripts", p_options.built_in_scripts);
 	if (request->save(request_path) != OK) {
 		r_error = TTR("Can't write the compilation request.");
 		return ERR_FILE_CANT_WRITE;
@@ -1039,6 +1054,250 @@ Error HENativeCompiler::compile_scripts(const PackedStringArray &p_scripts, bool
 	return r_error.is_empty() ? OK : ERR_COMPILATION_FAILED;
 }
 
+String HENativeCompiler::get_built_in_key(const String &p_path) {
+	return HEGDScriptData::BUILT_IN_MARK + p_path.md5_text();
+}
+
+static void _find_built_in_scripts(const Variant &p_value, HashSet<const Object *> &r_visited, PackedStringArray &r_scripts) {
+	switch (p_value.get_type()) {
+		case Variant::ARRAY: {
+			for (const Variant &value : Array(p_value)) {
+				_find_built_in_scripts(value, r_visited, r_scripts);
+			}
+		} break;
+		case Variant::DICTIONARY: {
+			for (const KeyValue<Variant, Variant> &E : Dictionary(p_value)) {
+				_find_built_in_scripts(E.key, r_visited, r_scripts);
+				_find_built_in_scripts(E.value, r_visited, r_scripts);
+			}
+		} break;
+		case Variant::OBJECT: {
+			const Resource *resource = Object::cast_to<Resource>(p_value.operator Object *());
+			if (!resource || (!r_visited.is_empty() && !resource->is_built_in()) || r_visited.has(resource)) {
+				return;
+			}
+			r_visited.insert(resource);
+			if (Object::cast_to<GDScript>(resource)) {
+				r_scripts.push_back(resource->get_path());
+				return;
+			}
+			List<PropertyInfo> properties;
+			resource->get_property_list(&properties);
+			for (const PropertyInfo &E : properties) {
+				if (E.type == Variant::OBJECT || E.type == Variant::ARRAY || E.type == Variant::DICTIONARY) {
+					_find_built_in_scripts(resource->get(E.name), r_visited, r_scripts);
+				}
+			}
+		} break;
+		default:
+			break;
+	}
+}
+
+PackedStringArray HENativeCompiler::find_built_in_scripts(const String &p_path) {
+	PackedStringArray scripts;
+	const String type = ResourceLoader::get_resource_type(p_path);
+	if (type.is_empty() || (FileAccess::exists(p_path + ".import") && type != "PackedScene")) {
+		return scripts;
+	}
+	HashSet<StringName> classes;
+	ResourceLoader::get_classes_used(p_path, &classes);
+	if (classes.has("GDScript")) {
+		HashSet<const Object *> visited;
+		_find_built_in_scripts(ResourceLoader::load(p_path, String(), ResourceFormatLoader::CACHE_MODE_IGNORE), visited, scripts);
+	}
+	return scripts;
+}
+
+static bool _is_same_type(const GDScriptDataType &p_left, const GDScriptDataType &p_right) {
+	if (p_left.kind != p_right.kind || p_left.builtin_type != p_right.builtin_type || p_left.native_type != p_right.native_type || p_left.container_element_types.size() != p_right.container_element_types.size()) {
+		return false;
+	}
+	const GDScript *left = Object::cast_to<GDScript>(p_left.script_type);
+	const GDScript *right = Object::cast_to<GDScript>(p_right.script_type);
+	if (left && right) {
+		if (left->get_fully_qualified_name() != right->get_fully_qualified_name()) {
+			return false;
+		}
+	} else if (p_left.script_type != p_right.script_type) {
+		return false;
+	}
+	for (int i = 0; i < p_left.container_element_types.size(); i++) {
+		if (!_is_same_type(p_left.container_element_types[i], p_right.container_element_types[i])) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// As text, since NAN is never equal to itself.
+static bool _is_same_value(const Variant &p_left, const Variant &p_right) {
+	String left;
+	String right;
+	VariantWriter::write_to_string(p_left, left);
+	VariantWriter::write_to_string(p_right, right);
+	return left == right;
+}
+
+// Returns the name of what is different.
+String HENativeCompiler::_find_difference(const GDScript *p_script, const GDScript *p_outline) {
+	const auto are_same_members = [](const HashMap<StringName, GDScript::MemberInfo> &p_left, const HashMap<StringName, GDScript::MemberInfo> &p_right, String &r_name) {
+		for (const KeyValue<StringName, GDScript::MemberInfo> &E : p_left) {
+			const GDScript::MemberInfo *other = p_right.getptr(E.key);
+			r_name = E.key;
+			if (!other || other->index != E.value.index || other->getter != E.value.getter || other->setter != E.value.setter ||
+					!_is_same_type(other->data_type, E.value.data_type) || !_is_same_value(Dictionary(other->property_info), Dictionary(E.value.property_info))) {
+				return false;
+			}
+		}
+		return p_left.size() == p_right.size();
+	};
+	String name;
+	if (!are_same_members(p_script->member_indices, p_outline->member_indices, name) || !are_same_members(p_script->static_variables_indices, p_outline->static_variables_indices, name)) {
+		return name;
+	}
+	for (const KeyValue<StringName, GDScriptFunction *> &E : p_script->member_functions) {
+		const GDScriptFunction *const *found = p_outline->member_functions.getptr(E.key);
+		if (!found) {
+			return E.key;
+		}
+		const GDScriptFunction *left = E.value;
+		const GDScriptFunction *right = *found;
+		if (left->_argument_count != right->_argument_count || left->_default_arg_count != right->_default_arg_count || left->_vararg_index != right->_vararg_index || left->_static != right->_static ||
+				!_is_same_value(left->rpc_config, right->rpc_config) || !_is_same_value(Dictionary(left->method_info), Dictionary(right->method_info)) || !_is_same_type(left->return_type, right->return_type) || !right->lambdas.is_empty()) {
+			return E.key;
+		}
+		for (int i = 0; i < left->_argument_count; i++) {
+			if (!_is_same_type(left->argument_types[i], right->argument_types[i])) {
+				return E.key;
+			}
+		}
+	}
+	if (p_script->member_functions.size() != p_outline->member_functions.size() || (p_script->static_initializer == nullptr) != (p_outline->static_initializer == nullptr) || (p_script->implicit_ready == nullptr) != (p_outline->implicit_ready == nullptr)) {
+		return "functions";
+	}
+	for (const GDScriptFunction *function : { p_outline->implicit_initializer, p_outline->implicit_ready, p_outline->static_initializer }) {
+		if (function && !function->lambdas.is_empty()) {
+			return "lambda";
+		}
+	}
+	for (const KeyValue<StringName, Variant> &E : p_script->constants) {
+		const Variant *other = p_outline->constants.getptr(E.key);
+		if (!other || other->get_type() != E.value.get_type()) {
+			return E.key;
+		}
+	}
+	for (const KeyValue<StringName, MethodInfo> &E : p_script->_signals) {
+		const MethodInfo *other = p_outline->_signals.getptr(E.key);
+		if (!other || !_is_same_value(Dictionary(*other), Dictionary(E.value))) {
+			return E.key;
+		}
+	}
+	if (p_script->constants.size() != p_outline->constants.size() || p_script->_signals.size() != p_outline->_signals.size() || p_script->subclasses.size() != p_outline->subclasses.size() || p_script->tool != p_outline->tool || p_script->_is_abstract != p_outline->_is_abstract) {
+		return "class";
+	}
+	for (const KeyValue<StringName, Ref<GDScript>> &E : p_script->subclasses) {
+		const Ref<GDScript> *other = p_outline->subclasses.getptr(E.key);
+		const String difference = other ? _find_difference(E.value.ptr(), other->ptr()) : String(E.key);
+		if (!difference.is_empty()) {
+			return difference;
+		}
+	}
+	return String();
+}
+
+String HENativeCompiler::make_outline(const Ref<GDScript> &p_script, String &r_error) {
+	const String path = p_script->get_script_path();
+	String text;
+	{
+		GDScriptParser parser;
+		if (parser.parse(p_script->get_source_code(), path, false) != OK || GDScriptAnalyzer(&parser).analyze() != OK) {
+			r_error = "Can't be parsed again.";
+			return String();
+		}
+		text = HEScriptOutline::make(p_script->get_source_code(), parser.get_tree());
+	}
+
+	Ref<GDScript> outline;
+	outline.instantiate();
+	outline->set_path_cache(path);
+	outline->set_source_code(text);
+	GDScriptParser parser;
+	Error err = parser.parse(text, path, false);
+	GDScriptAnalyzer analyzer(&parser);
+	if (err == OK) {
+		err = analyzer.analyze();
+	}
+	if (err != OK) {
+		const List<GDScriptParser::ParserError> &errors = parser.get_errors();
+		r_error = errors.is_empty() ? String("The outline is not valid.") : errors.front()->get().message;
+		return String();
+	}
+	GDScriptCompiler script_compiler;
+	if (script_compiler.compile(&parser, outline.ptr(), false) != OK) {
+		r_error = script_compiler.get_error();
+		return String();
+	}
+	const String difference = _find_difference(p_script.ptr(), outline.ptr());
+	if (!difference.is_empty()) {
+		r_error = vformat("\"%s\" can't be separated from its code.", difference);
+		return String();
+	}
+	return text;
+}
+
+Error HENativeCompiler::_write_only_native(const LocalVector<Ref<GDScript>> &p_scripts, const String &p_output, String &r_error) const {
+	Vector<uint8_t> tables;
+	Error err = write_data(p_scripts, false, tables, r_error);
+	if (err != OK) {
+		return err;
+	}
+
+	// Only once the tables are saved, since it makes other scripts for the same paths.
+	Dictionary outlines;
+	HEGDScriptNative::set_collector([](const GDScriptFunction *, const HEGDScriptNative::Code &) {}, release);
+	for (const Ref<GDScript> &script : p_scripts) {
+		const String path = script->get_script_path();
+		String outline = make_outline(script, r_error);
+		if (outline.is_empty()) {
+			err = ERR_UNAVAILABLE;
+			r_error = path + ": " + r_error;
+			break;
+		}
+		if (path.contains("::")) {
+			outline += "\n" + get_built_in_key(path) + "\n";
+		}
+		outlines[path] = outline;
+	}
+	HEGDScriptNative::set_collector(nullptr, false);
+	if (err != OK) {
+		return err;
+	}
+
+	Ref<FileAccess> file = FileAccess::open(get_data_path(p_output), FileAccess::WRITE, &err);
+	if (file.is_valid()) {
+		file->store_buffer(tables);
+		file = FileAccess::open(get_outlines_path(p_output), FileAccess::WRITE, &err);
+		if (file.is_valid()) {
+			file->store_var(outlines);
+		}
+	}
+	if (err != OK) {
+		r_error = "Can't write the native scripts data.";
+	}
+	return err;
+}
+
+static String _get_script_error(const String &p_path, const Ref<GDScript> &p_script) {
+	const String source = p_script.is_valid() && p_script->has_source_code() ? p_script->get_source_code() : FileAccess::get_file_as_string(p_path);
+	GDScriptParser parser;
+	if (parser.parse(source, p_path, false) == OK) {
+		GDScriptAnalyzer(&parser).analyze();
+	}
+	const List<GDScriptParser::ParserError> &errors = parser.get_errors();
+	return errors.is_empty() ? vformat("%s: Can't be compiled.", p_path) : vformat("%s:%d: %s", p_path, errors.front()->get().start_line, errors.front()->get().message);
+}
+
 int HENativeCompiler::run_request(const String &p_path) {
 	Ref<ConfigFile> request;
 	request.instantiate();
@@ -1060,15 +1319,35 @@ int HENativeCompiler::run_request(const String &p_path) {
 		sources.insert(script);
 	}
 
+	const bool only_native = request->get_value("request", "only_native", false);
+	const PackedStringArray built_in_scripts = request->get_value("request", "built_in_scripts", PackedStringArray());
+	for (const String &script : built_in_scripts) {
+		sources.insert(script);
+	}
+
 	HENativeCompiler compiler;
 	int failed = 0;
+	LocalVector<Ref<Resource>> containers;
+	LocalVector<Ref<GDScript>> loaded;
+	PackedStringArray script_errors;
 	if (!sources.is_empty()) {
-		compiler.begin(sources, request->get_value("request", "release", true));
-		LocalVector<Ref<Resource>> loaded;
+		compiler.begin(sources, request->get_value("request", "release", true), only_native, request->get_value("request", "lines", false));
 		for (const String &script : scripts) {
 			Ref<GDScript> resource = ResourceLoader::load(script);
 			if (resource.is_null() || !resource->is_script_valid()) {
 				failed++;
+				script_errors.push_back(_get_script_error(script, resource));
+			}
+			loaded.push_back(resource);
+		}
+		for (const String &script : built_in_scripts) {
+			containers.push_back(ResourceLoader::load(script.get_slice("::", 0)));
+			Ref<GDScript> resource = ResourceCache::get_ref(script);
+			if (resource.is_null() || !resource->is_script_valid()) {
+				failed++;
+				script_errors.push_back(_get_script_error(script, resource));
+			} else {
+				resource->set_source_code(resource->get_source_code() + "\n" + get_built_in_key(script) + "\n");
 			}
 			loaded.push_back(resource);
 		}
@@ -1083,7 +1362,14 @@ int HENativeCompiler::run_request(const String &p_path) {
 
 	String error;
 	Error err = OK;
-	if (compiler.has_functions()) {
+	if (only_native && !script_errors.is_empty()) {
+		err = ERR_COMPILATION_FAILED;
+		error = String("\n").join(script_errors);
+	}
+	if (err == OK && only_native) {
+		err = compiler._write_only_native(loaded, options.output, error);
+	}
+	if (err == OK && compiler.has_functions()) {
 		err = compiler.build(options, error);
 	}
 

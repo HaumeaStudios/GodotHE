@@ -30,29 +30,51 @@
 
 #include "he_native_export_plugin.h"
 
+#include "../gdscript.h"
+#include "../gdscript_tokenizer_buffer.h"
 #include "../he_native.h"
+#include "../he_native_data.h"
 #include "he_native_compiler.h"
 
 #include "core/io/config_file.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
-#include "editor/export/editor_export_platform.h"
+#include "core/io/zip_io.h"
 #include "editor/export/he_export_options.h"
 #include "editor/file_system/editor_paths.h"
 #include "editor/settings/editor_settings.h"
 
-void HENativeExportPlugin::_warn(const String &p_message) {
-	get_export_platform()->add_message(EditorExportPlatform::EXPORT_MESSAGE_WARNING, TTR("Native Scripts"), p_message);
+void HENativeExportPlugin::_add_message(EditorExportPlatform::ExportMessageType p_type, const String &p_message) {
+	get_export_platform()->add_message(p_type, TTR("Native Scripts"), p_message);
+}
+
+Error HENativeExportPlugin::_fail(const String &p_message) {
+	if (only_native) {
+		_add_message(EditorExportPlatform::EXPORT_MESSAGE_ERROR, p_message);
+		return ERR_COMPILATION_FAILED;
+	}
+	_add_message(EditorExportPlatform::EXPORT_MESSAGE_WARNING, p_message + "\n" + TTR("Scripts will run in the virtual machine."));
+	return OK;
 }
 
 void HENativeExportPlugin::_export_begin(const HashSet<String> &p_features, bool p_debug, const String &p_path, int p_flags) {
-	scripts.clear();
+	outlines.clear();
+	built_in_scripts.clear();
+	failure = String();
+	export_path = p_path;
 	release = !p_debug;
 	enabled = HEExportOptions::is_native_enabled(get_export_preset());
+	// The debugger needs the byte-code.
+	only_native = release && HEExportOptions::is_only_native_enabled(get_export_preset());
+	lines = HEExportOptions::is_native_lines_enabled(get_export_preset()) || bool(EditorExportPlatform::get_project_setting(get_export_preset(), "debug/settings/gdscript/always_track_call_stacks"));
+	if (!enabled) {
+		return;
+	}
 	const String extension = p_path.get_extension().to_lower();
-	// Packs exported on their own don't carry libraries.
-	if (!enabled || p_path.is_empty() || extension == "pck" || (extension == "zip" && !p_features.has("macos"))) {
-		enabled = false;
+	if (p_path.is_empty() || extension == "pck" || (extension == "zip" && !p_features.has("macos"))) {
+		// Packs exported on their own don't carry libraries.
+		enabled = only_native;
+		failure = TTR("Packs can't have native code, and this preset leaves the code of the scripts out of the game. Use another preset to export packs.");
 		return;
 	}
 
@@ -66,8 +88,7 @@ void HENativeExportPlugin::_export_begin(const HashSet<String> &p_features, bool
 		}
 	}
 	if (architectures != 1 || !HENativeCompiler::is_target_supported(platform_name, architecture)) {
-		_warn(TTR("Native code is only available for exports of a single architecture, x86_64 or arm64. Scripts will run in the virtual machine."));
-		enabled = false;
+		failure = TTR("Native code is only available for exports of a single architecture, x86_64 or arm64.");
 		return;
 	}
 
@@ -75,55 +96,190 @@ void HENativeExportPlugin::_export_begin(const HashSet<String> &p_features, bool
 	library_name = p_path.get_file().get_basename() + ".scripts" + library_extension;
 }
 
-void HENativeExportPlugin::_export_file(const String &p_path, const String &p_type, const HashSet<String> &p_features) {
-	if (enabled && p_path.has_extension("gd")) {
-		scripts.push_back(p_path);
+static bool _has_text(const Vector<uint8_t> &p_data, const CharString &p_text) {
+	const uint8_t *data = p_data.ptr();
+	const int64_t length = p_text.length();
+	const uint8_t *end = data + p_data.size() - length;
+	for (const uint8_t *at = data; data && at <= end; at++) {
+		at = static_cast<const uint8_t *>(memchr(at, p_text[0], end - at + 1));
+		if (!at) {
+			return false;
+		}
+		if (memcmp(at, p_text.get_data(), length) == 0) {
+			return true;
+		}
 	}
+	return false;
 }
 
-void HENativeExportPlugin::_export_files_end() {
-	if (!enabled || scripts.is_empty()) {
-		return;
+bool HENativeExportPlugin::_is_template_supported() const {
+	if (platform_name != "macos") {
+		return _has_text(FileAccess::get_file_as_bytes(export_path), HEGDScriptData::MAGIC); // Already copied there.
 	}
-	enabled = false;
+
+	String path = String(get_export_preset()->get("custom_template/release")).strip_edges();
+	if (path.is_empty()) {
+		path = Dictionary(get_export_platform()->call("find_export_template", "macos.zip")).get("path", String());
+	}
+	Ref<FileAccess> io_file;
+	zlib_filefunc_def io = zipio_create_io(&io_file);
+	unzFile zip = unzOpen2(path.utf8().get_data(), &io);
+	if (!zip) {
+		return false;
+	}
+	bool found = false;
+	for (int result = unzGoToFirstFile(zip); result == UNZ_OK && !found; result = unzGoToNextFile(zip)) {
+		unz_file_info info;
+		char name[16384];
+		if (unzGetCurrentFileInfo(zip, &info, name, sizeof(name), nullptr, 0, nullptr, 0) != UNZ_OK || !String::utf8(name).get_file().begins_with("godot_macos_release") || unzOpenCurrentFile(zip) != UNZ_OK) {
+			continue;
+		}
+		Vector<uint8_t> data;
+		data.resize(info.uncompressed_size);
+		found = unzReadCurrentFile(zip, data.ptrw(), data.size()) == data.size() && _has_text(data, HEGDScriptData::MAGIC);
+		unzCloseCurrentFile(zip);
+	}
+	unzClose(zip);
+	return found;
+}
+
+Error HENativeExportPlugin::_export_files_begin(const HashSet<String> &p_paths) {
+	if (!enabled) {
+		return OK;
+	}
+	PackedStringArray scripts;
+	for (const String &path : p_paths) {
+		if (path.has_extension("gd")) {
+			scripts.push_back(path);
+		} else if (only_native) {
+			const PackedStringArray found = HENativeCompiler::find_built_in_scripts(path);
+			if (!found.is_empty()) {
+				built_in_scripts[path] = found;
+			}
+		}
+	}
+	scripts.sort();
+	if (scripts.is_empty() && built_in_scripts.is_empty()) {
+		enabled = false;
+		return OK;
+	}
+	const Error err = failure.is_empty() ? _compile(scripts) : _fail(failure);
+	enabled = outlines.size() > 0;
+	return err;
+}
+
+Error HENativeExportPlugin::_compile(const PackedStringArray &p_scripts) {
+	if (only_native && !_is_template_supported()) {
+		return _fail(TTR("The export template can't run games without the code of their scripts. Use the release templates of this version of Godot HE."));
+	}
 
 	const String dir = EditorPaths::get_singleton()->get_project_data_dir().path_join("he/native");
 	DirAccess::make_dir_recursive_absolute(dir);
 	const String library_path = dir.path_join(library_name);
-	if (FileAccess::exists(library_path)) {
-		DirAccess::remove_absolute(library_path);
-	}
+	const String data_path = HENativeCompiler::get_data_path(library_path);
+	const String outlines_path = HENativeCompiler::get_outlines_path(library_path);
+	const auto remove_files = [&](bool p_library) {
+		for (const String &path : { p_library ? library_path : String(), data_path, outlines_path }) {
+			if (!path.is_empty() && FileAccess::exists(path)) {
+				DirAccess::remove_absolute(path);
+			}
+		}
+	};
+	remove_files(true);
 
 	HENativeCompiler::Options options;
 	options.compiler = EDITOR_GET("export/he_native/compiler");
 	options.platform = platform_name;
 	options.architecture = architecture;
 	options.output = library_path;
+	options.only_native = only_native;
+	options.lines = lines;
+	for (const KeyValue<String, PackedStringArray> &E : built_in_scripts) {
+		options.built_in_scripts.append_array(E.value);
+	}
 	Dictionary result;
 	String error;
-	if (HENativeCompiler::compile_scripts(scripts, release, options, result, error) != OK) {
-		_warn(error + "\n" + TTR("Scripts will run in the virtual machine."));
-		return;
+	if (HENativeCompiler::compile_scripts(p_scripts, release, options, result, error) != OK) {
+		remove_files(true);
+		return _fail(error);
 	}
 	const int failed = result.get("failed_scripts", 0);
 	if (failed > 0) {
-		_warn(vformat(TTR("%d scripts have errors and won't have native code."), failed));
+		_add_message(EditorExportPlatform::EXPORT_MESSAGE_WARNING, vformat(TTR("%d scripts have errors and won't have native code."), failed));
 	}
 	if (!FileAccess::exists(library_path)) {
-		_warn(TTR("No function could be compiled to native code. Scripts will run in the virtual machine."));
-		return;
+		remove_files(false);
+		return _fail(TTR("No function could be compiled to native code."));
+	}
+
+	if (only_native) {
+		const Vector<uint8_t> data = FileAccess::get_file_as_bytes(data_path);
+		Ref<FileAccess> file = FileAccess::open(outlines_path, FileAccess::READ);
+		if (file.is_valid()) {
+			outlines = file->get_var();
+			file.unref();
+		}
+		remove_files(false);
+		if (data.is_empty() || outlines.size() != p_scripts.size() + options.built_in_scripts.size()) {
+			return _fail(TTR("The compilation of the scripts didn't finish."));
+		}
+		add_file(HEGDScriptNative::DATA_PATH, data, false);
 	}
 
 	Ref<ConfigFile> manifest;
 	manifest.instantiate();
 	manifest->set_value("library", "file", library_name);
 	manifest->set_value("library", "sha256", FileAccess::get_sha256(library_path));
-	const CharString text = manifest->encode_to_text().utf8();
-	Vector<uint8_t> data;
-	data.resize(text.length());
-	memcpy(data.ptrw(), text.get_data(), text.length());
-	add_file(HEGDScriptNative::MANIFEST_PATH, data, false);
+	manifest->set_value("library", "lines", lines);
+	add_file(HEGDScriptNative::MANIFEST_PATH, manifest->encode_to_text().to_utf8_buffer(), false);
 	add_shared_object(library_path, Vector<String>());
 
 	print_line(vformat("Native scripts: %d functions.", int(result.get("functions", 0))));
+	return OK;
+}
+
+void HENativeExportPlugin::_export_file(const String &p_path, const String &p_type, const HashSet<String> &p_features) {
+	if (enabled && outlines.has(p_path)) {
+		add_file(p_path.get_basename() + ".gdc", GDScriptTokenizerBuffer::parse_code_string(outlines[p_path], GDScriptTokenizerBuffer::COMPRESS_ZSTD), true);
+	}
+}
+
+bool HENativeExportPlugin::_begin_customize_resources(const Ref<EditorExportPlatform> &p_platform, const Vector<String> &p_features) {
+	return enabled && !built_in_scripts.is_empty();
+}
+
+Ref<Resource> HENativeExportPlugin::_customize_resource(const Ref<Resource> &p_resource, const String &p_path) {
+	Ref<GDScript> script = p_resource;
+	if (script.is_null() || !script->get_path().contains("::") || !outlines.has(script->get_path())) {
+		return Ref<Resource>();
+	}
+	script->set_source_code(outlines[script->get_path()]);
+	return script;
+}
+
+uint64_t HENativeExportPlugin::_get_customization_configuration_hash() const {
+	String text;
+	for (const KeyValue<String, PackedStringArray> &E : built_in_scripts) {
+		for (const String &path : E.value) {
+			text += path + "\n" + String(outlines.get(path, String())) + "\n";
+		}
+	}
+	return text.hash64();
+}
+
+void HENativeExportPlugin::_export_files_end() {
+	if (!enabled) {
+		return;
+	}
+	enabled = false;
+	for (const KeyValue<String, PackedStringArray> &E : built_in_scripts) {
+		const String base = get_export_base_path().path_join("export-" + E.key.md5_text() + "-" + E.key.get_file().get_basename());
+		const String exported = FileAccess::exists(base + ".scn") ? base + ".scn" : base + ".res";
+		const Vector<uint8_t> data = FileAccess::exists(exported) ? FileAccess::get_file_as_bytes(exported) : Vector<uint8_t>();
+		for (const String &path : E.value) {
+			if (!_has_text(data, HENativeCompiler::get_built_in_key(path).utf8())) {
+				_add_message(EditorExportPlatform::EXPORT_MESSAGE_ERROR, vformat(TTR("The code of the built-in script \"%s\" couldn't be removed. Save it as a file."), path));
+			}
+		}
+	}
 }

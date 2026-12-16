@@ -50,6 +50,10 @@ void HEExportPanel::_update() {
 	unsupported->set_visible(!supported);
 	native->set_disabled(!supported);
 	native->set_pressed_no_signal(HEExportOptions::is_native_enabled(preset));
+	only_native->set_disabled(!HEExportOptions::is_native_enabled(preset));
+	only_native->set_pressed_no_signal(HEExportOptions::is_only_native_enabled(preset));
+	native_lines->set_disabled(!HEExportOptions::is_native_enabled(preset));
+	native_lines->set_pressed_no_signal(HEExportOptions::is_native_lines_enabled(preset));
 	protect->set_disabled(!supported);
 	protect->set_pressed_no_signal(enabled);
 	const String current = enabled ? HEExportOptions::get_key(preset) : String();
@@ -65,6 +69,16 @@ void HEExportPanel::_update() {
 
 void HEExportPanel::_native_toggled(bool p_pressed) {
 	HEExportOptions::set_native_enabled(preset, p_pressed);
+	_update();
+}
+
+void HEExportPanel::_only_native_toggled(bool p_pressed) {
+	HEExportOptions::set_only_native_enabled(preset, p_pressed);
+	_update();
+}
+
+void HEExportPanel::_native_lines_toggled(bool p_pressed) {
+	HEExportOptions::set_native_lines_enabled(preset, p_pressed);
 	_update();
 }
 
@@ -123,6 +137,23 @@ HEExportPanel::HEExportPanel() {
 	native_info->set_custom_minimum_size(Size2(200, 0));
 	native_info->set_text(TTRC("Speeds up the calculations and loops of the scripts, typed code the most. Everything else runs in the virtual machine as usual. Needs a C compiler: Visual Studio, Clang, GCC or Zig."));
 	add_child(native_info);
+
+	only_native = memnew(CheckButton);
+	only_native->set_text(TTRC("Leave the Code of the Scripts Out of Release Exports"));
+	only_native->connect(SceneStringName(toggled), callable_mp(this, &HEExportPanel::_only_native_toggled));
+	add_child(only_native);
+
+	Label *only_native_info = memnew(Label);
+	only_native_info->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
+	only_native_info->set_custom_minimum_size(Size2(200, 0));
+	only_native_info->set_text(TTRC("The game only has the declarations of its scripts, and their code is in the native library. The export fails if a script can't be compiled. Needs the export templates of Godot HE."));
+	add_child(only_native_info);
+
+	native_lines = memnew(CheckButton);
+	native_lines->set_text(TTRC("Lines of the Scripts in Crash Reports"));
+	native_lines->set_tooltip_text(TTRC("Release exports print which functions and lines of the scripts were running when the game crashes. Every call and line is a bit slower."));
+	native_lines->connect(SceneStringName(toggled), callable_mp(this, &HEExportPanel::_native_lines_toggled));
+	add_child(native_lines);
 
 	protect = memnew(CheckButton);
 	protect->set_text(TTRC("Protect Exported Game"));

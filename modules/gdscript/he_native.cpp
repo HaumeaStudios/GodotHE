@@ -32,6 +32,7 @@
 
 #include "gdscript.h"
 #include "gdscript_function.h"
+#include "he_native_data.h"
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
@@ -493,10 +494,25 @@ void HEGDScriptNative::function_compiled(GDScriptFunction *p_function, const Loc
 		return;
 	}
 
-	MutexLock lock(native_mutex);
-	_check_manifest();
-	if (functions.is_empty()) {
-		return;
+	{
+		MutexLock lock(native_mutex);
+		_check_manifest();
+		if (functions.is_empty()) {
+			return;
+		}
+	}
+	if (HEGDScriptData::is_loaded()) {
+		LocalVector<HEGDScriptData::Restored> restored;
+		if (HEGDScriptData::restore(p_function, restored)) {
+			bool complete = !restored.is_empty();
+			for (const HEGDScriptData::Restored &E : restored) {
+				complete = _bind(E.function, E.key) && complete;
+			}
+			if (!complete) {
+				_restore_failed(vformat("The native code of \"%s\" is missing.", p_function->get_source()));
+			}
+			return;
+		}
 	}
 	Code code;
 	if (!decode(p_function, p_operators, code)) {
@@ -504,9 +520,24 @@ void HEGDScriptNative::function_compiled(GDScriptFunction *p_function, const Loc
 	}
 	Key key;
 	memcpy(key.hash, code.hash, sizeof(key.hash));
-	const LibraryFunction *const *found = functions.getptr(key);
+	_bind(p_function, key);
+}
+
+void HEGDScriptNative::_restore_failed(const String &p_message) {
+#ifndef TOOLS_ENABLED
+	// The game can't work without its code.
+	OS::get_singleton()->alert(p_message + "\nPlease install the game again.");
+	CRASH_NOW_MSG(p_message);
+#else
+	ERR_PRINT(p_message);
+#endif
+}
+
+bool HEGDScriptNative::_bind(GDScriptFunction *p_function, const Key &p_key) {
+	MutexLock lock(native_mutex);
+	const LibraryFunction *const *found = functions.getptr(p_key);
 	if (!found) {
-		return;
+		return false;
 	}
 
 	Bound *bound = memnew(Bound);
@@ -538,8 +569,12 @@ void HEGDScriptNative::function_compiled(GDScriptFunction *p_function, const Loc
 		}
 		VariantInternal::initialize(&bound->stack[E.first], E.second);
 	}
+	if (p_function->_he_native) {
+		memdelete(p_function->_he_native);
+	}
 	p_function->_he_native = bound;
 	bound_count++;
+	return true;
 }
 
 bool HEGDScriptNative::is_usable() {
@@ -583,6 +618,7 @@ void HEGDScriptNative::finish() {
 	}
 #endif
 	functions.clear();
+	HEGDScriptData::clear();
 }
 
 void HEGDScriptNative::_check_manifest() {
@@ -593,6 +629,9 @@ void HEGDScriptNative::_check_manifest() {
 #ifdef TESTS_ENABLED
 	if (OS::get_singleton()->has_environment(ENV_TEST_LIBRARY)) {
 		load_library(OS::get_singleton()->get_environment(ENV_TEST_LIBRARY));
+		if (OS::get_singleton()->has_environment(ENV_TEST_DATA)) {
+			HEGDScriptData::load(FileAccess::get_file_as_bytes(OS::get_singleton()->get_environment(ENV_TEST_DATA)));
+		}
 	}
 #endif
 #ifdef TOOLS_ENABLED
@@ -602,12 +641,26 @@ void HEGDScriptNative::_check_manifest() {
 		}
 	}
 #else
-	if (!FileAccess::exists(MANIFEST_PATH)) {
-		return;
+	if (FileAccess::exists(DATA_PATH)) {
+#ifdef DEBUG_ENABLED
+		_restore_failed("This game needs a release build of the engine.");
+#endif
+		if (HEGDScriptData::load(FileAccess::get_file_as_bytes(DATA_PATH)) != OK) {
+			_restore_failed("The data of the native scripts is damaged.");
+		}
 	}
+	_load_exported_library();
+	if (HEGDScriptData::is_loaded() && functions.is_empty()) {
+		_restore_failed("The native scripts library is missing or doesn't belong to this game.");
+	}
+#endif
+}
+
+#ifndef TOOLS_ENABLED
+void HEGDScriptNative::_load_exported_library() {
 	Ref<ConfigFile> manifest;
 	manifest.instantiate();
-	if (manifest->load(MANIFEST_PATH) != OK) {
+	if (!FileAccess::exists(MANIFEST_PATH) || manifest->load(MANIFEST_PATH) != OK) {
 		return;
 	}
 	const String file_name = String(manifest->get_value("library", "file", String())).get_file();
@@ -618,17 +671,28 @@ void HEGDScriptNative::_check_manifest() {
 		path = base.path_join("../Frameworks").path_join(file_name).simplify_path();
 	}
 	if (file_name.is_empty() || !FileAccess::exists(path)) {
-		WARN_PRINT("The native scripts library is missing, scripts will run in the virtual machine.");
+		WARN_PRINT("The native scripts library is missing.");
 		return;
 	}
-	ERR_FAIL_COND_MSG(FileAccess::get_sha256(path) != expected, "The native scripts library doesn't belong to this game, scripts will run in the virtual machine.");
+	ERR_FAIL_COND_MSG(FileAccess::get_sha256(path) != expected, "The native scripts library doesn't belong to this game.");
 	if (load_library(path) == OK) {
 		print_verbose(vformat("GDScript: %d native functions available.", functions.size()));
 	}
+}
+#endif
+
+bool HEGDScriptNative::is_tracking_lines() {
+#ifndef TOOLS_ENABLED
+	Ref<ConfigFile> manifest;
+	manifest.instantiate();
+	return FileAccess::exists(MANIFEST_PATH) && manifest->load(MANIFEST_PATH) == OK && bool(manifest->get_value("library", "lines", false));
+#else
+	return track_lines;
 #endif
 }
 
-void HEGDScriptNative::set_collector(Collector p_collector, bool p_release_codegen) {
+void HEGDScriptNative::set_collector(Collector p_collector, bool p_release_codegen, bool p_track_lines) {
+	track_lines = p_track_lines;
 	collector = p_collector;
 	release_codegen = p_collector && p_release_codegen;
 }

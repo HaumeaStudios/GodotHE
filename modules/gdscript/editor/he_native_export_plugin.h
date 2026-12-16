@@ -30,26 +30,41 @@
 
 #pragma once
 
+#include "editor/export/editor_export_platform.h"
 #include "editor/export/editor_export_plugin.h"
 
-// Adds a library with the native code of the exported scripts. The byte-code is always exported too,
-// so a game without the library, or with one that doesn't match, works the same.
+// Adds a library with the native code of the exported scripts. The byte-code is exported too, so a game
+// without the library, or with one that doesn't match, works the same. With the option to leave the code out
+// the exported scripts only have their declarations, and any problem stops the export.
 class HENativeExportPlugin : public EditorExportPlugin {
 	GDSOFTCLASS(HENativeExportPlugin, EditorExportPlugin);
 
 	bool enabled = false;
+	bool only_native = false;
+	bool lines = false;
 	bool release = true;
+	String export_path;
+	String failure;
 	String platform_name;
 	String architecture;
 	String library_name;
-	PackedStringArray scripts;
+	Dictionary outlines; // By path.
+	HashMap<String, PackedStringArray> built_in_scripts; // By the file they are in.
 
-	void _warn(const String &p_message);
+	void _add_message(EditorExportPlatform::ExportMessageType p_type, const String &p_message);
+	Error _fail(const String &p_message);
+	Error _compile(const PackedStringArray &p_scripts);
+	bool _is_template_supported() const;
 
 protected:
 	virtual void _export_begin(const HashSet<String> &p_features, bool p_debug, const String &p_path, int p_flags) override;
 	virtual void _export_file(const String &p_path, const String &p_type, const HashSet<String> &p_features) override;
+	virtual Error _export_files_begin(const HashSet<String> &p_paths) override;
 	virtual void _export_files_end() override;
+
+	virtual bool _begin_customize_resources(const Ref<EditorExportPlatform> &p_platform, const Vector<String> &p_features) override;
+	virtual Ref<Resource> _customize_resource(const Ref<Resource> &p_resource, const String &p_path) override;
+	virtual uint64_t _get_customization_configuration_hash() const override;
 
 public:
 	// Plugins run in order of name, and the files that "GDScript" replaces are not passed to the next ones.

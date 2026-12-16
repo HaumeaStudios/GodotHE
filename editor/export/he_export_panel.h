@@ -47,6 +47,8 @@ class HEExportPanel : public VBoxContainer {
 	bool updating = false;
 
 	CheckButton *native = nullptr;
+	CheckButton *only_native = nullptr;
+	CheckButton *native_lines = nullptr;
 	CheckButton *protect = nullptr;
 	LineEdit *key = nullptr;
 	Button *show_key = nullptr;
@@ -57,6 +59,8 @@ class HEExportPanel : public VBoxContainer {
 
 	void _update();
 	void _native_toggled(bool p_pressed);
+	void _only_native_toggled(bool p_pressed);
+	void _native_lines_toggled(bool p_pressed);
 	void _protect_toggled(bool p_pressed);
 	void _key_changed(const String &p_key);
 	void _show_key_toggled(bool p_pressed);

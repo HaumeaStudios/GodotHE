@@ -50,12 +50,14 @@ class GDScriptInstance;
 // Functions are matched by a hash of their byte-code: code which is not exactly the same stays in the VM.
 class HEGDScriptNative {
 public:
-	static constexpr uint32_t ABI_VERSION = 2;
+	static constexpr uint32_t ABI_VERSION = 3;
 	static constexpr const char *LIBRARY_SYMBOL = "he_gdscript_native";
 	static constexpr const char *MANIFEST_PATH = "res://.godot/he_native.cfg";
+	static constexpr const char *DATA_PATH = "res://.godot/he_native.bin";
 
 	static constexpr const char *ENV_LIBRARY = "GODOT_HE_NATIVE_LIBRARY"; // Set by the editor for the game it runs.
 	static constexpr const char *ENV_TEST_LIBRARY = "GODOT_HE_NATIVE_TEST_LIBRARY"; // Only in builds with tests.
+	static constexpr const char *ENV_TEST_DATA = "GODOT_HE_NATIVE_TEST_DATA";
 
 	// What native functions and operations return.
 	enum Result {
@@ -223,10 +225,16 @@ private:
 	static inline bool manifest_checked = false;
 	static inline HashMap<Key, const LibraryFunction *, KeyHasher> functions;
 	static inline uint32_t bound_count = 0;
+	static inline bool track_lines = false;
 
 	static Host _get_host();
 	static const Operation *_get_operations(uint32_t &r_count);
 	static void _check_manifest();
+#ifndef TOOLS_ENABLED
+	static void _load_exported_library();
+#endif
+	static bool _bind(GDScriptFunction *p_function, const Key &p_key);
+	static void _restore_failed(const String &p_message);
 
 	friend struct HEGDScriptNativeOperations;
 
@@ -243,9 +251,12 @@ public:
 	static uint32_t get_bound_count() { return bound_count; }
 
 	// While there is a collector scripts are only compiled, never run.
-	static void set_collector(Collector p_collector, bool p_release_codegen);
+	static void set_collector(Collector p_collector, bool p_release_codegen, bool p_track_lines = false);
 	static bool is_collecting() { return collector != nullptr; }
 	static bool is_release_codegen() { return release_codegen; }
+
+	// Whether release code has to know its line, because of the collector or the options of the export.
+	static bool is_tracking_lines();
 
 	// The VM is used while there are breakpoints or the debugger goes line by line.
 	static bool is_usable();

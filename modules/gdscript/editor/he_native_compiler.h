@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "../gdscript.h"
 #include "../he_native.h"
 
 #include "core/string/ustring.h"
@@ -44,6 +45,10 @@ public:
 		String platform; // "windows", "linux" or "macos".
 		String architecture; // "x86_64" or "arm64".
 		String output;
+		// The game won't have the code of the scripts, so all of them have to be compiled.
+		bool only_native = false;
+		bool lines = false; // Keep track of the lines in release code.
+		PackedStringArray built_in_scripts; // Paths inside of scenes and resources.
 	};
 
 	struct Statistics {
@@ -78,20 +83,41 @@ private:
 	static void _collect(const GDScriptFunction *p_function, const HEGDScriptNative::Code &p_code);
 	void _find_slow_lines(const GDScriptFunction *p_function, const HEGDScriptNative::Code &p_code);
 	void _add_function(const GDScriptFunction *p_function, const HEGDScriptNative::Code &p_code);
-	static String _write_instruction(const GDScriptFunction *p_function, const HEGDScriptNative::Code &p_code, const HEGDScriptNative::Instruction &p_instruction);
+	String _write_instruction(const GDScriptFunction *p_function, const HEGDScriptNative::Code &p_code, const HEGDScriptNative::Instruction &p_instruction) const;
 	static String _get_prelude();
 	Error _write_sources(const String &p_dir, Vector<String> &r_files) const;
+
+	// Tables of the functions, see `HEGDScriptData`.
+	bool keep_codes = false;
+	bool release = false;
+	HashMap<const GDScriptFunction *, HEGDScriptNative::Code> codes;
+	class DataWriter;
+	Error _write_only_native(const LocalVector<Ref<GDScript>> &p_scripts, const String &p_output, String &r_error) const;
+	static String _find_difference(const GDScript *p_script, const GDScript *p_outline);
 
 public:
 	static bool is_target_supported(const String &p_platform, const String &p_architecture);
 	// Returns an empty string if there is nothing to build for the target with.
 	static String find_compiler(const String &p_platform, const String &p_architecture);
 
-	void begin(const HashSet<String> &p_sources, bool p_release);
+	// `p_keep_codes` is needed to use `write_data` later.
+	void begin(const HashSet<String> &p_sources, bool p_release, bool p_keep_codes = false, bool p_lines = false);
 	void end();
 	bool has_functions() const { return !compiled.is_empty(); }
 	const Statistics &get_statistics() const { return statistics; }
 	Error build(const Options &p_options, String &r_error) const;
+
+	// The script without its code. Fails if it wouldn't declare the same. Only while there is a collector.
+	static String make_outline(const Ref<GDScript> &p_script, String &r_error);
+	static String get_built_in_key(const String &p_path);
+	static PackedStringArray find_built_in_scripts(const String &p_path);
+
+	// The byte-code is only useful to compare the native code with the VM.
+	Error write_data(const LocalVector<Ref<GDScript>> &p_scripts, bool p_with_byte_code, Vector<uint8_t> &r_data, String &r_error) const;
+
+	// With `Options::only_native`.
+	static String get_data_path(const String &p_output) { return p_output.get_basename() + ".data"; }
+	static String get_outlines_path(const String &p_output) { return p_output.get_basename() + ".outlines"; } // Dictionary of texts by path.
 
 	// Compiles scripts in another process. The result has the keys that `run_request` writes.
 	static Error compile_scripts(const PackedStringArray &p_scripts, bool p_release, const Options &p_options, Dictionary &r_result, String &r_error);

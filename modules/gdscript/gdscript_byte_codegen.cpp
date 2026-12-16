@@ -1841,7 +1841,7 @@ void GDScriptByteCodeGenerator::write_breakpoint() {
 
 void GDScriptByteCodeGenerator::write_newline(int p_line) {
 	const bool he_release = HEGDScriptNative::is_release_codegen();
-	if (he_release ? bool(GLOBAL_GET_CACHED(bool, "debug/settings/gdscript/always_track_call_stacks")) : GDScriptLanguage::get_singleton()->should_track_call_stack()) {
+	if (he_release ? HEGDScriptNative::is_tracking_lines() : GDScriptLanguage::get_singleton()->should_track_call_stack()) {
 		// Add newline for debugger and stack tracking if enabled in the project settings.
 		append_opcode(GDScriptFunction::OPCODE_LINE);
 		append(p_line);

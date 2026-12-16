@@ -345,6 +345,7 @@ private:
 	friend class GDScriptByteCodeGenerator;
 	friend class GDScriptLanguage;
 	friend class HEGDScriptNative;
+	friend class HEGDScriptData;
 	friend class HENativeCompiler;
 	friend struct HEGDScriptNativeOperations;
 

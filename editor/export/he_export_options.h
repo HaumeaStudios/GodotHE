@@ -43,6 +43,8 @@ class HEExportOptions {
 public:
 	static constexpr const char *ENV_PROTECT = "GODOT_HE_PROTECT";
 	static constexpr const char *ENV_NATIVE = "GODOT_HE_NATIVE";
+	static constexpr const char *ENV_ONLY_NATIVE = "GODOT_HE_ONLY_NATIVE";
+	static constexpr const char *ENV_NATIVE_LINES = "GODOT_HE_NATIVE_LINES";
 	static constexpr const char *ENV_KEY = "GODOT_HE_PROTECTION_KEY";
 
 	static bool is_protection_supported(const Ref<EditorExportPreset> &p_preset);
@@ -51,6 +53,14 @@ public:
 
 	static bool is_native_enabled(const Ref<EditorExportPreset> &p_preset);
 	static void set_native_enabled(const Ref<EditorExportPreset> &p_preset, bool p_enabled);
+
+	// Release exports without the byte-code of the scripts.
+	static bool is_only_native_enabled(const Ref<EditorExportPreset> &p_preset);
+	static void set_only_native_enabled(const Ref<EditorExportPreset> &p_preset, bool p_enabled);
+
+	// Keeps track of the lines of the scripts in release exports, so crash reports have them.
+	static bool is_native_lines_enabled(const Ref<EditorExportPreset> &p_preset);
+	static void set_native_lines_enabled(const Ref<EditorExportPreset> &p_preset, bool p_enabled);
 
 	// Hexadecimal. Created the first time it is needed.
 	static String get_key(const Ref<EditorExportPreset> &p_preset);

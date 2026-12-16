@@ -72,6 +72,8 @@ class GDScript : public Script {
 	friend class GDScriptInstance;
 	friend class GDScriptFunction;
 	friend struct HEGDScriptNativeOperations;
+	friend class HEGDScriptData;
+	friend class HENativeCompiler;
 	friend class GDScriptAnalyzer;
 	friend class GDScriptCompiler;
 	friend class GDScriptDocGen;

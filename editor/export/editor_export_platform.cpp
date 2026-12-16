@@ -1424,6 +1424,13 @@ Error EditorExportPlatform::export_project_files(const Ref<EditorExportPreset> &
 		features_psa.push_back(feature);
 	}
 
+	for (Ref<EditorExportPlugin> &plugin : export_plugins) {
+		err = plugin->_export_files_begin(paths);
+		if (err != OK) {
+			return err;
+		}
+	}
+
 	// Check if custom processing is needed
 	uint32_t custom_resources_hash = HASH_MURMUR3_SEED;
 	uint32_t custom_scene_hash = HASH_MURMUR3_SEED;

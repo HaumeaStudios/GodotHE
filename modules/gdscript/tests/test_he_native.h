@@ -48,12 +48,12 @@
 
 namespace TestHENative {
 
-static void compile_directory(const String &p_dir) {
+static void compile_directory(const String &p_dir, LocalVector<Ref<GDScript>> &r_scripts) {
 	Ref<DirAccess> dir = DirAccess::open(p_dir);
 	ERR_FAIL_COND(dir.is_null());
 	for (const String &name : dir->get_directories()) {
 		if (name != "completion" && name != "lsp" && name != "errors") {
-			compile_directory(p_dir.path_join(name));
+			compile_directory(p_dir.path_join(name), r_scripts);
 		}
 	}
 	for (const String &name : dir->get_files()) {
@@ -74,7 +74,9 @@ static void compile_directory(const String &p_dir) {
 			continue;
 		}
 		GDScriptCompiler compiler;
-		compiler.compile(&parser, script.ptr(), false);
+		if (compiler.compile(&parser, script.ptr(), false) == OK) {
+			r_scripts.push_back(script);
+		}
 	}
 }
 
@@ -99,11 +101,32 @@ static int build_test_library() {
 	{
 		GDScriptTests::GDScriptTestRunner runner("modules/gdscript/tests/scripts", false, false);
 		ERR_FAIL_COND_V(!runner.prepare(), EXIT_FAILURE);
-		compiler.begin(HashSet<String>(), false);
+		compiler.begin(HashSet<String>(), false, true);
+		LocalVector<Ref<GDScript>> scripts;
 		ERR_PRINT_OFF;
-		compile_directory(ProjectSettings::get_singleton()->globalize_path("res://").simplify_path());
+		compile_directory(ProjectSettings::get_singleton()->globalize_path("res://").simplify_path(), scripts);
 		ERR_PRINT_ON;
 		compiler.end();
+
+		Vector<uint8_t> data;
+		String error;
+		ERR_FAIL_COND_V_MSG(compiler.write_data(scripts, true, data, error) != OK, EXIT_FAILURE, error);
+		Ref<FileAccess> file = FileAccess::open(HENativeCompiler::get_data_path(arguments.back()->get()), FileAccess::WRITE);
+		ERR_FAIL_COND_V(file.is_null(), EXIT_FAILURE);
+		file->store_buffer(data);
+
+		HEGDScriptNative::set_collector([](const GDScriptFunction *, const HEGDScriptNative::Code &) {}, false);
+		int outlines = 0;
+		for (const Ref<GDScript> &script : scripts) {
+			String outline_error;
+			if (HENativeCompiler::make_outline(script, outline_error).is_empty()) {
+				ERR_PRINT(vformat("OUTLINE %s: %s", script->get_script_path(), outline_error));
+			} else {
+				outlines++;
+			}
+		}
+		HEGDScriptNative::set_collector(nullptr, false);
+		OS::get_singleton()->print("%s\n", vformat("%d of %d scripts have an outline.", outlines, scripts.size()).utf8().get_data());
 	}
 
 	HENativeCompiler::Options options;
@@ -147,18 +170,32 @@ TEST_CASE("[Modules][GDScript] Native code behaves like the virtual machine") {
 	INFO(output);
 	REQUIRE(build_code == EXIT_SUCCESS);
 	MESSAGE(output.strip_edges());
+	CHECK_FALSE(output.contains("OUTLINE"));
 
 	OS::get_singleton()->set_environment(HEGDScriptNative::ENV_TEST_LIBRARY, library);
 	arguments.clear();
 	arguments.push_back("--test");
 	arguments.push_back("--test-case=*Script compilation and runtime*");
-	const int run_code = run_child(arguments, output);
+	const String data = HENativeCompiler::get_data_path(library);
+	int used = 0;
+	for (int i = 0; i < 2; i++) {
+		if (i == 1) {
+			// Again with the tables of the functions read from a file, like in games without byte-code.
+			OS::get_singleton()->set_environment(HEGDScriptNative::ENV_TEST_DATA, data);
+		}
+		const int run_code = run_child(arguments, output);
+		INFO(output);
+		CHECK(run_code == EXIT_SUCCESS);
+		CHECK(output.contains("Native functions used: "));
+		const int count = output.get_slice("Native functions used: ", 1).to_int();
+		CHECK(count > 500);
+		CHECK(count >= used);
+		used = count;
+	}
+	OS::get_singleton()->unset_environment(HEGDScriptNative::ENV_TEST_DATA);
 	OS::get_singleton()->unset_environment(HEGDScriptNative::ENV_TEST_LIBRARY);
 	DirAccess::remove_absolute(library);
-	INFO(output);
-	CHECK(run_code == EXIT_SUCCESS);
-	CHECK(output.contains("Native functions used: "));
-	CHECK(output.get_slice("Native functions used: ", 1).to_int() > 500);
+	DirAccess::remove_absolute(data);
 }
 
 } // namespace TestHENative

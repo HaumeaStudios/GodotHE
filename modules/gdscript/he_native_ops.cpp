@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  he_native_ops.cpp                                                       */
+/*  he_native_ops.cpp                                                     */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -1346,7 +1346,11 @@ Variant GDScriptFunction::_call_native(GDScriptInstance *p_instance, const Varia
 	r_err.error = Callable::CallError::CALL_OK;
 
 	if (unlikely(HEGDScriptNative::call_depth >= MAX_CALL_DEPTH)) {
+#ifndef DEBUG_ENABLED
+		return GDScriptHelper::construct_empty_value_for_data_type(return_type);
+#else
 		return _call_vm(p_instance, p_args, p_argcount, r_err, p_state);
+#endif
 	}
 
 	HEGDScriptNative::Context context;
@@ -1461,7 +1465,11 @@ Variant GDScriptFunction::_call_native(GDScriptInstance *p_instance, const Varia
 	}
 #endif
 
-	const int32_t outcome = bound.function(&context, ip);
+	int32_t outcome = bound.function(&context, ip);
+#ifndef DEBUG_ENABLED
+	// Without debug checks, an instruction that the VM can't do either only ends the function.
+	outcome = HEGDScriptNative::RESULT_FINISHED;
+#endif
 
 #ifdef DEBUG_ENABLED
 	if (outcome == HEGDScriptNative::RESULT_ERROR) {

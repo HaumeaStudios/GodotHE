@@ -38,6 +38,8 @@
 #include "gdscript_parser.h"
 #include "gdscript_tokenizer_buffer.h"
 #include "gdscript_warning.h"
+#include "he_native.h"
+#include "he_native_crash.h"
 
 #include "core/io/resource_loader.h"
 #include "core/object/callable_mp.h"
@@ -2914,6 +2916,12 @@ GDScriptLanguage::GDScriptLanguage() {
 
 	_debug_max_call_stack = GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "debug/settings/gdscript/max_call_stack", PROPERTY_HINT_RANGE, "512," + itos(GDScriptFunction::MAX_CALL_DEPTH - 1) + ",1"), 1024);
 	track_call_stack = GLOBAL_DEF_RST("debug/settings/gdscript/always_track_call_stacks", false);
+	if (HEGDScriptNative::is_tracking_lines()) {
+		track_call_stack = true;
+#ifndef DEBUG_ENABLED
+		HENativeCrashHandler::install();
+#endif
+	}
 	track_locals = GLOBAL_DEF_RST("debug/settings/gdscript/always_track_local_variables", false);
 
 #ifdef DEBUG_ENABLED
