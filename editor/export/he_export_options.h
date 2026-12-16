@@ -51,6 +51,7 @@ public:
 	static bool is_protection_enabled(const Ref<EditorExportPreset> &p_preset);
 	static void set_protection_enabled(const Ref<EditorExportPreset> &p_preset, bool p_enabled);
 
+	static bool is_native_supported(const Ref<EditorExportPreset> &p_preset);
 	static bool is_native_enabled(const Ref<EditorExportPreset> &p_preset);
 	static void set_native_enabled(const Ref<EditorExportPreset> &p_preset, bool p_enabled);
 

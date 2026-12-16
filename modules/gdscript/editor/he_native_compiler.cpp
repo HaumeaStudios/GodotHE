@@ -35,6 +35,7 @@
 #include "../gdscript_compiler.h"
 #include "../gdscript_function.h"
 #include "../he_native_data.h"
+#include "he_native_toolchain.h"
 #include "he_script_outline.h"
 
 #include "core/config/engine.h"
@@ -43,6 +44,7 @@
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
+#include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
 #include "core/string/string_builder.h"
 #include "core/string/translation_server.h"
@@ -353,6 +355,7 @@ typedef struct {
 	uint32_t abi_version;
 	uint32_t function_count;
 	const LibraryFunction *functions;
+	uint64_t id[2];
 } Library;
 #define A ((const void **)a)
 #define VM(at) { c->ip = at; return -3; }
@@ -826,6 +829,14 @@ static Error _write_text(const String &p_path, const String &p_text) {
 	return file->get_error() == ERR_FILE_CANT_WRITE ? ERR_FILE_CANT_WRITE : OK;
 }
 
+String HENativeCompiler::_get_id() const {
+	String text = vformat("%d %d ", HEGDScriptNative::ABI_VERSION, release);
+	for (const Compiled &E : compiled) {
+		text += HEGDScriptNative::get_id_text(E.hash);
+	}
+	return text.md5_text();
+}
+
 Error HENativeCompiler::_write_sources(const String &p_dir, Vector<String> &r_files) const {
 	Error err = _write_text(p_dir.path_join("prelude.h"), _get_prelude());
 	if (err != OK) {
@@ -856,7 +867,8 @@ Error HENativeCompiler::_write_sources(const String &p_dir, Vector<String> &r_fi
 	for (const Compiled &E : compiled) {
 		library += vformat("{{0x%sULL,0x%sULL},%s},\n", String::num_uint64(E.hash[0], 16), String::num_uint64(E.hash[1], 16), E.name);
 	}
-	library += vformat("};\nstatic const Library library={ABI,%d,functions};\n", count);
+	const String id = _get_id();
+	library += vformat("};\nstatic const Library library={ABI,%d,functions,{0x%sULL,0x%sULL}};\n", count, id.left(16), id.substr(16));
 	library += vformat("EXPORT const Library *%s(const Host *h){\n", HEGDScriptNative::LIBRARY_SYMBOL);
 	library += "if(h->abi_version!=ABI||h->variant_size!=VS||h->variant_data_offset!=DATA||h->real_size!=sizeof(real_t)||h->operation_count!=OPERATIONS) return 0;\n";
 	library += "host=*h;\nreturn &library;\n}\n";
@@ -878,21 +890,84 @@ String HENativeCompiler::get_host_architecture() {
 	return Engine::get_singleton()->get_architecture_name();
 }
 
-static bool _runs(const String &p_program, const String &p_argument) {
-	List<String> arguments;
-	arguments.push_back(p_argument);
-	String output;
-	int exit_code = -1;
-	return OS::get_singleton()->execute(p_program, arguments, &output, &exit_code, true) == OK && exit_code == 0;
+static bool _is_in_path(const String &p_program) {
+#ifdef WINDOWS_ENABLED
+	const PackedStringArray dirs = OS::get_singleton()->get_environment("PATH").split(";", false);
+	const String file = p_program + ".exe";
+#else
+	const PackedStringArray dirs = OS::get_singleton()->get_environment("PATH").split(":", false);
+	const String file = p_program;
+#endif
+	for (const String &dir : dirs) {
+		if (FileAccess::exists(dir.path_join(file))) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// The target of Zig, empty if it isn't supported.
+static String _get_zig_target(const String &p_platform, const String &p_architecture) {
+	struct Target {
+		const char *platform;
+		const char *architecture;
+		const char *target;
+	};
+	static constexpr Target TARGETS[] = {
+		{ "windows", "x86_64", "x86_64-windows-gnu" },
+		{ "windows", "x86_32", "x86-windows-gnu" },
+		{ "windows", "arm64", "aarch64-windows-gnu" },
+		{ "linux", "x86_64", "x86_64-linux-gnu.2.28" },
+		{ "linux", "x86_32", "x86-linux-gnu.2.28" },
+		{ "linux", "arm64", "aarch64-linux-gnu.2.28" },
+		{ "linux", "arm32", "arm-linux-gnueabihf.2.28" },
+		{ "macos", "x86_64", "x86_64-macos.11.0" },
+		{ "macos", "arm64", "aarch64-macos.11.0" },
+		{ "android", "x86_64", "x86_64-linux-android" },
+		{ "android", "x86_32", "x86-linux-android" },
+		{ "android", "arm64", "aarch64-linux-android" },
+		{ "android", "arm32", "arm-linux-androideabi" },
+		{ "ios", "arm64", "aarch64-ios.15.0" },
+		{ "ios", "arm64_simulator", "aarch64-ios.15.0-simulator" },
+		{ "ios", "x86_64_simulator", "x86_64-ios.15.0-simulator" },
+		{ "visionos", "arm64", "aarch64-visionos.26.0" },
+		{ "visionos", "arm64_simulator", "aarch64-visionos.26.0-simulator" },
+		{ "web", "wasm32", "wasm32-freestanding" },
+		{ "web", "wasm32_threads", "wasm32-freestanding" },
+	};
+	for (const Target &E : TARGETS) {
+		if (p_platform == E.platform && p_architecture == E.architecture) {
+			return E.target;
+		}
+	}
+	return String();
 }
 
 bool HENativeCompiler::is_target_supported(const String &p_platform, const String &p_architecture) {
-	return (p_platform == "windows" || p_platform == "linux" || p_platform == "macos") && (p_architecture == "x86_64" || p_architecture == "arm64");
+	return !_get_zig_target(p_platform, p_architecture).is_empty();
+}
+
+String HENativeCompiler::get_library_path(const Options &p_options, const String &p_architecture) {
+	return p_options.architecture.contains_char(',') ? p_options.output.get_base_dir().path_join(p_architecture).path_join(p_options.output.get_file()) : p_options.output;
+}
+
+String HENativeCompiler::require_compiler(const String &p_compiler, const String &p_platform, const String &p_architectures, String &r_error) {
+	if (!p_compiler.is_empty()) {
+		return p_compiler;
+	}
+	bool found = true;
+	for (const String &architecture : p_architectures.split(",")) {
+		found = found && !find_compiler(p_platform, architecture).is_empty();
+	}
+	if (!found && HENativeToolchain::install(r_error) != OK) {
+		return String();
+	}
+	return find_compiler(p_platform, p_architectures.get_slicec(',', 0));
 }
 
 String HENativeCompiler::find_compiler(const String &p_platform, const String &p_architecture) {
 #ifdef WINDOWS_ENABLED
-	if (p_platform == "windows") {
+	if (p_platform == "windows" && p_architecture != "x86_32") {
 		const String vswhere = OS::get_singleton()->get_environment("ProgramFiles(x86)").replace_char('\\', '/').path_join("Microsoft Visual Studio/Installer/vswhere.exe");
 		if (FileAccess::exists(vswhere)) {
 			const String component = p_architecture == "arm64" ? "Microsoft.VisualStudio.Component.VC.Tools.ARM64" : "Microsoft.VisualStudio.Component.VC.Tools.x86.x64";
@@ -911,17 +986,99 @@ String HENativeCompiler::find_compiler(const String &p_platform, const String &p
 		}
 	}
 #endif
-	if (_runs("zig", "version")) {
+	const String installed = HENativeToolchain::get_path();
+	if (!installed.is_empty()) {
+		return installed;
+	}
+	if (_is_in_path("zig")) {
 		return "zig";
 	}
 	if (p_platform == get_host_platform() && (p_architecture == get_host_architecture() || p_platform == "macos")) {
 		for (const char *name : { "clang", "gcc", "cc" }) {
-			if (_runs(name, "--version")) {
+			if (_is_in_path(name)) {
 				return name;
 			}
 		}
 	}
 	return String();
+}
+
+static Error _finish_build(const String &p_dir, const String &p_output, String &r_error) {
+	DirAccess::make_dir_recursive_absolute(p_output.get_base_dir());
+	const Error err = DirAccess::copy_absolute(p_dir.path_join("library.dll"), p_output);
+
+	// The generated code is not needed anymore and it says a lot about the scripts.
+	Ref<DirAccess> build_dir = DirAccess::open(p_dir);
+	if (build_dir.is_valid()) {
+		build_dir->erase_contents_recursive();
+		DirAccess::remove_absolute(p_dir);
+	}
+	if (err != OK) {
+		r_error = "Can't write the native scripts library.";
+	}
+	return err;
+}
+
+struct HEWebTask {
+	String program;
+	String file;
+	List<String> arguments;
+	String log;
+	bool failed = false;
+
+	static void run(void *p_tasks, uint32_t p_index) {
+		HEWebTask &task = static_cast<HEWebTask *>(p_tasks)[p_index];
+		int exit_code = -1;
+		task.failed = OS::get_singleton()->execute(task.program, task.arguments, &task.log, &exit_code, true) != OK || exit_code != 0;
+	}
+};
+
+// A side module of Emscripten, which is what its linker makes too.
+static Error _build_web(const String &p_zig, const List<String> &p_arguments, const String &p_dir, const Vector<String> &p_files, bool p_threads, const String &p_output, String &r_error) {
+	LocalVector<HEWebTask> tasks;
+	for (const String &file : p_files) {
+		HEWebTask task;
+		task.program = p_zig;
+		task.file = p_dir.path_join(file);
+		task.arguments = p_arguments;
+		if (p_threads) {
+			task.arguments.push_back("-matomics");
+			task.arguments.push_back("-mbulk-memory");
+		}
+		task.arguments.push_back("-c");
+		task.arguments.push_back(task.file);
+		task.arguments.push_back("-o");
+		task.arguments.push_back(task.file.get_basename() + ".o");
+		tasks.push_back(task);
+	}
+	const WorkerThreadPool::GroupID group = WorkerThreadPool::get_singleton()->add_native_group_task(&HEWebTask::run, tasks.ptr(), tasks.size(), -1, true, "HENativeCompiler");
+	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group);
+
+	List<String> arguments;
+	for (const char *argument : { "wasm-ld", "-shared", "--experimental-pic", "-s" }) {
+		arguments.push_back(argument);
+	}
+	arguments.push_back(String("--export=") + HEGDScriptNative::LIBRARY_SYMBOL);
+	if (p_threads) {
+		arguments.push_back("--shared-memory");
+		arguments.push_back("--export=_emscripten_tls_init");
+	}
+	arguments.push_back("-o");
+	arguments.push_back(p_dir.path_join("library.dll"));
+	for (const HEWebTask &task : tasks) {
+		if (task.failed) {
+			r_error = vformat("The C compiler failed (%s).\n%s", p_zig, task.log.strip_edges().left(4000));
+			return ERR_COMPILATION_FAILED;
+		}
+		arguments.push_back(task.file.get_basename() + ".o");
+	}
+	String log;
+	int exit_code = -1;
+	if (OS::get_singleton()->execute(p_zig, arguments, &log, &exit_code, true) != OK || exit_code != 0) {
+		r_error = vformat("The linker failed (%s).\n%s", p_zig, log.strip_edges().left(4000));
+		return ERR_COMPILATION_FAILED;
+	}
+	return _finish_build(p_dir, p_output, r_error);
 }
 
 Error HENativeCompiler::build(const Options &p_options, String &r_error) const {
@@ -974,14 +1131,49 @@ Error HENativeCompiler::build(const Options &p_options, String &r_error) const {
 		if (zig) {
 			arguments.push_back("cc");
 			arguments.push_back("-target");
-			const String cpu = p_options.architecture == "arm64" ? "aarch64" : "x86_64";
-			arguments.push_back(cpu + (p_options.platform == "windows" ? "-windows-gnu" : (p_options.platform == "macos" ? "-macos" : "-linux-gnu.2.28")));
+			arguments.push_back(_get_zig_target(p_options.platform, p_options.architecture));
 		} else if (p_options.platform == "macos") {
 			arguments.push_back("-arch");
 			arguments.push_back(p_options.architecture);
 		}
-		for (const char *flag : { "-shared", "-O2", "-fPIC", "-fno-strict-aliasing", "-fwrapv", "-ffp-contract=off", "-fvisibility=hidden", "-w", "-s" }) {
+		for (const char *flag : { "-O2", "-fPIC", "-fno-strict-aliasing", "-fwrapv", "-ffp-contract=off", "-fvisibility=hidden", "-w" }) {
 			arguments.push_back(flag);
+		}
+		if (p_options.platform == "web") {
+			if (!zig) {
+				r_error = "Only Zig can build native scripts for the web.";
+				return ERR_UNAVAILABLE;
+			}
+			const bool threads = p_options.architecture == "wasm32_threads";
+			if (threads) {
+				// Emscripten calls it in every thread. Zero means that the module has no data of its own for each one.
+				if (_write_text(dir.path_join("threads.c"), "__attribute__((visibility(\"default\"))) void *_emscripten_tls_init(void) {\n\treturn 0;\n}\n") != OK) {
+					r_error = "Can't write the generated code.";
+					return ERR_CANT_CREATE;
+				}
+				files.push_back("threads.c");
+			}
+			return _build_web(program, arguments, dir, files, threads, output, r_error);
+		}
+		arguments.push_back("-shared");
+		arguments.push_back("-s");
+		if (zig && (p_options.platform == "linux" || p_options.platform == "android")) {
+			// The library needs nothing from the system, only what the processor doesn't have.
+			arguments.push_back("-nostdlib");
+			arguments.push_back("-lcompiler_rt");
+		}
+		if (p_options.platform == "macos" || p_options.platform == "ios" || p_options.platform == "visionos") {
+			// The default one has the folder where it was built.
+			String install_name = output.get_file();
+			if (p_options.platform != "macos") {
+				const String framework = install_name.get_basename();
+				install_name = framework + ".framework/" + framework;
+			}
+			arguments.push_back("-Wl,-install_name,@rpath/" + install_name);
+		}
+		if (p_options.platform == "android") {
+			arguments.push_back("-Wl,-soname," + output.get_file());
+			arguments.push_back("-Wl,-z,max-page-size=16384");
 		}
 		arguments.push_back("-o");
 		arguments.push_back(dir.path_join("library.dll"));
@@ -994,18 +1186,7 @@ Error HENativeCompiler::build(const Options &p_options, String &r_error) const {
 		r_error = vformat("The C compiler failed (%s).\n%s", compiler, log.strip_edges().left(4000));
 		return ERR_COMPILATION_FAILED;
 	}
-	err = DirAccess::copy_absolute(dir.path_join("library.dll"), output);
-
-	// The generated code is not needed anymore and it says a lot about the scripts.
-	Ref<DirAccess> build_dir = DirAccess::open(dir);
-	if (build_dir.is_valid()) {
-		build_dir->erase_contents_recursive();
-		DirAccess::remove_absolute(dir);
-	}
-	if (err != OK) {
-		r_error = "Can't write the native scripts library.";
-	}
-	return err;
+	return _finish_build(dir, output, r_error);
 }
 
 Error HENativeCompiler::compile_scripts(const PackedStringArray &p_scripts, bool p_release, const Options &p_options, Dictionary &r_result, String &r_error) {
@@ -1355,7 +1536,6 @@ int HENativeCompiler::run_request(const String &p_path) {
 	}
 
 	Options options;
-	options.compiler = request->get_value("request", "compiler", String());
 	options.platform = request->get_value("request", "platform", String());
 	options.architecture = request->get_value("request", "architecture", String());
 	options.output = request->get_value("request", "output", String());
@@ -1369,13 +1549,24 @@ int HENativeCompiler::run_request(const String &p_path) {
 	if (err == OK && only_native) {
 		err = compiler._write_only_native(loaded, options.output, error);
 	}
-	if (err == OK && compiler.has_functions()) {
-		err = compiler.build(options, error);
+	if (compiler.has_functions()) {
+		for (const String &architecture : options.architecture.split(",")) {
+			if (err != OK) {
+				break;
+			}
+			Options target;
+			target.compiler = request->get_value("request", "compiler", String());
+			target.platform = options.platform;
+			target.architecture = architecture;
+			target.output = get_library_path(options, architecture);
+			err = compiler.build(target, error);
+		}
 	}
 
 	Ref<ConfigFile> result;
 	result.instantiate();
 	result->set_value("result", "error", err == OK ? String() : error);
+	result->set_value("result", "id", compiler._get_id());
 	result->set_value("result", "failed_scripts", failed);
 	result->set_value("result", "functions", compiler.statistics.functions);
 	result->set_value("result", "instructions", compiler.statistics.instructions);

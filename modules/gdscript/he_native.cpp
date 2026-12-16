@@ -589,7 +589,7 @@ bool HEGDScriptNative::is_usable() {
 #endif
 }
 
-Error HEGDScriptNative::load_library(const String &p_path) {
+Error HEGDScriptNative::load_library(const String &p_path, const String &p_id) {
 	void *handle = nullptr;
 	Error err = OS::get_singleton()->open_dynamic_library(p_path, handle);
 	ERR_FAIL_COND_V_MSG(err != OK, err, "Can't open the native scripts library.");
@@ -600,6 +600,7 @@ Error HEGDScriptNative::load_library(const String &p_path) {
 	const Host host = _get_host();
 	const Library *library = reinterpret_cast<LibraryEntry>(symbol)(&host);
 	ERR_FAIL_COND_V_MSG(!library || library->abi_version != ABI_VERSION, ERR_INVALID_DATA, "The native scripts library was built for another version of the engine.");
+	ERR_FAIL_COND_V_MSG(!p_id.is_empty() && get_id_text(library->id) != p_id, ERR_INVALID_DATA, "The native scripts library doesn't belong to this game.");
 
 	// The library stays open until the process ends: functions can point to it at any time.
 	for (uint32_t i = 0; i < library->function_count; i++) {
@@ -649,7 +650,9 @@ void HEGDScriptNative::_check_manifest() {
 			_restore_failed("The data of the native scripts is damaged.");
 		}
 	}
-	_load_exported_library();
+#ifndef WEB_ENABLED
+	load_exported_library();
+#endif
 	if (HEGDScriptData::is_loaded() && functions.is_empty()) {
 		_restore_failed("The native scripts library is missing or doesn't belong to this game.");
 	}
@@ -657,14 +660,17 @@ void HEGDScriptNative::_check_manifest() {
 }
 
 #ifndef TOOLS_ENABLED
-void HEGDScriptNative::_load_exported_library() {
+void HEGDScriptNative::load_exported_library() {
 	Ref<ConfigFile> manifest;
 	manifest.instantiate();
 	if (!FileAccess::exists(MANIFEST_PATH) || manifest->load(MANIFEST_PATH) != OK) {
 		return;
 	}
 	const String file_name = String(manifest->get_value("library", "file", String())).get_file();
-	const String expected = manifest->get_value("library", "sha256", String());
+	const String id = manifest->get_value("library", "id", String());
+#if defined(ANDROID_ENABLED) || defined(WEB_ENABLED) || defined(APPLE_EMBEDDED_ENABLED)
+	const String path = file_name; // The system knows where it is.
+#else
 	const String base = OS::get_singleton()->get_executable_path().get_base_dir();
 	String path = base.path_join(file_name);
 	if (!FileAccess::exists(path)) {
@@ -674,8 +680,12 @@ void HEGDScriptNative::_load_exported_library() {
 		WARN_PRINT("The native scripts library is missing.");
 		return;
 	}
-	ERR_FAIL_COND_MSG(FileAccess::get_sha256(path) != expected, "The native scripts library doesn't belong to this game.");
-	if (load_library(path) == OK) {
+	// On macOS it can be signed after the export.
+#ifndef MACOS_ENABLED
+	ERR_FAIL_COND_MSG(FileAccess::get_sha256(path) != String(manifest->get_value("library", "sha256", String())), "The native scripts library doesn't belong to this game.");
+#endif
+#endif
+	if (load_library(path, id) == OK) {
 		print_verbose(vformat("GDScript: %d native functions available.", functions.size()));
 	}
 }

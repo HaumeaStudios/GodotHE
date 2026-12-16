@@ -86,6 +86,7 @@ private:
 	String _write_instruction(const GDScriptFunction *p_function, const HEGDScriptNative::Code &p_code, const HEGDScriptNative::Instruction &p_instruction) const;
 	static String _get_prelude();
 	Error _write_sources(const String &p_dir, Vector<String> &r_files) const;
+	String _get_id() const;
 
 	// Tables of the functions, see `HEGDScriptData`.
 	bool keep_codes = false;
@@ -98,6 +99,8 @@ private:
 public:
 	static bool is_target_supported(const String &p_platform, const String &p_architecture);
 	// Returns an empty string if there is nothing to build for the target with.
+	// Installs one if there is none for the target. Empty if it can't.
+	static String require_compiler(const String &p_compiler, const String &p_platform, const String &p_architectures, String &r_error);
 	static String find_compiler(const String &p_platform, const String &p_architecture);
 
 	// `p_keep_codes` is needed to use `write_data` later.
@@ -120,6 +123,8 @@ public:
 	static String get_outlines_path(const String &p_output) { return p_output.get_basename() + ".outlines"; } // Dictionary of texts by path.
 
 	// Compiles scripts in another process. The result has the keys that `run_request` writes.
+	// With several architectures, separated by commas, there is a library in a folder for each one.
+	static String get_library_path(const Options &p_options, const String &p_architecture);
 	static Error compile_scripts(const PackedStringArray &p_scripts, bool p_release, const Options &p_options, Dictionary &r_result, String &r_error);
 	static String get_host_platform();
 	static String get_host_architecture();

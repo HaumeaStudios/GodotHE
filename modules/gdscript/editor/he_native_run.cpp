@@ -101,6 +101,10 @@ String HENativeRun::_get_library(Dictionary &r_result, String &r_error) {
 	}
 
 	EditorProgress progress("he_native_run", TTR("Compiling Scripts"), 1);
+	options.compiler = HENativeCompiler::require_compiler(options.compiler, options.platform, options.architecture, r_error);
+	if (options.compiler.is_empty()) {
+		return String();
+	}
 	progress.step(vformat(TTR("Compiling %d scripts to native code..."), scripts.size()), 0);
 	if (HENativeCompiler::compile_scripts(scripts, false, options, r_result, r_error) != OK) {
 		return String();

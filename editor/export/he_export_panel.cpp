@@ -48,7 +48,7 @@ void HEExportPanel::_update() {
 	const bool supported = HEExportOptions::is_protection_supported(preset);
 	const bool enabled = HEExportOptions::is_protection_enabled(preset);
 	unsupported->set_visible(!supported);
-	native->set_disabled(!supported);
+	native->set_disabled(!HEExportOptions::is_native_supported(preset));
 	native->set_pressed_no_signal(HEExportOptions::is_native_enabled(preset));
 	only_native->set_disabled(!HEExportOptions::is_native_enabled(preset));
 	only_native->set_pressed_no_signal(HEExportOptions::is_only_native_enabled(preset));
@@ -135,7 +135,7 @@ HEExportPanel::HEExportPanel() {
 	Label *native_info = memnew(Label);
 	native_info->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
 	native_info->set_custom_minimum_size(Size2(200, 0));
-	native_info->set_text(TTRC("Speeds up the calculations and loops of the scripts, typed code the most. Everything else runs in the virtual machine as usual. Needs a C compiler: Visual Studio, Clang, GCC or Zig."));
+	native_info->set_text(TTRC("Speeds up the calculations and loops of the scripts, typed code the most. Everything else runs in the virtual machine as usual. Uses Visual Studio, Clang, GCC or Zig. If none can build for the platform, Zig is downloaded the first time (about 100 MB)."));
 	add_child(native_info);
 
 	only_native = memnew(CheckButton);
@@ -167,7 +167,7 @@ HEExportPanel::HEExportPanel() {
 	add_child(info);
 
 	unsupported = memnew(Label);
-	unsupported->set_text(TTRC("Only available for Windows, Linux and macOS."));
+	unsupported->set_text(TTRC("The protection is only available for Windows, Linux and macOS."));
 	add_child(unsupported);
 
 	HBoxContainer *key_row = memnew(HBoxContainer);

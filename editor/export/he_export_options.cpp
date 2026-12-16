@@ -83,8 +83,19 @@ void HEExportOptions::set_protection_enabled(const Ref<EditorExportPreset> &p_pr
 	_set(p_preset, "protect", p_enabled);
 }
 
+bool HEExportOptions::is_native_supported(const Ref<EditorExportPreset> &p_preset) {
+	if (is_protection_supported(p_preset)) {
+		return true;
+	}
+	if (p_preset.is_null() || p_preset->get_platform().is_null()) {
+		return false;
+	}
+	const String os_name = p_preset->get_platform()->get_os_name();
+	return os_name == "Android" || os_name == "Web" || os_name == "iOS" || os_name == "visionOS";
+}
+
 bool HEExportOptions::is_native_enabled(const Ref<EditorExportPreset> &p_preset) {
-	if (!is_protection_supported(p_preset)) {
+	if (!is_native_supported(p_preset)) {
 		return false;
 	}
 	const String from_env = OS::get_singleton()->get_environment(ENV_NATIVE);

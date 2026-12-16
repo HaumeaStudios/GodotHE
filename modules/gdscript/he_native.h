@@ -50,7 +50,7 @@ class GDScriptInstance;
 // Functions are matched by a hash of their byte-code: code which is not exactly the same stays in the VM.
 class HEGDScriptNative {
 public:
-	static constexpr uint32_t ABI_VERSION = 3;
+	static constexpr uint32_t ABI_VERSION = 4;
 	static constexpr const char *LIBRARY_SYMBOL = "he_gdscript_native";
 	static constexpr const char *MANIFEST_PATH = "res://.godot/he_native.cfg";
 	static constexpr const char *DATA_PATH = "res://.godot/he_native.bin";
@@ -126,6 +126,7 @@ public:
 		uint32_t abi_version;
 		uint32_t function_count;
 		const LibraryFunction *functions;
+		uint64_t id[2]; // Tells apart the libraries of different exports.
 	};
 
 	typedef const Library *(*LibraryEntry)(const Host *p_host);
@@ -230,9 +231,6 @@ private:
 	static Host _get_host();
 	static const Operation *_get_operations(uint32_t &r_count);
 	static void _check_manifest();
-#ifndef TOOLS_ENABLED
-	static void _load_exported_library();
-#endif
 	static bool _bind(GDScriptFunction *p_function, const Key &p_key);
 	static void _restore_failed(const String &p_message);
 
@@ -246,7 +244,11 @@ public:
 	// Called for every function when its byte-code is ready.
 	static void function_compiled(GDScriptFunction *p_function, const LocalVector<Operator> &p_operators);
 
-	static Error load_library(const String &p_path);
+#ifndef TOOLS_ENABLED
+	static void load_exported_library();
+#endif
+	static Error load_library(const String &p_path, const String &p_id = String());
+	static String get_id_text(const uint64_t p_id[2]) { return String::num_uint64(p_id[0], 16).lpad(16, "0") + String::num_uint64(p_id[1], 16).lpad(16, "0"); }
 	static void finish();
 	static uint32_t get_bound_count() { return bound_count; }
 

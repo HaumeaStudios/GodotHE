@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "he_native_compiler.h"
+
 #include "editor/export/editor_export_platform.h"
 #include "editor/export/editor_export_plugin.h"
 
@@ -46,7 +48,8 @@ class HENativeExportPlugin : public EditorExportPlugin {
 	String export_path;
 	String failure;
 	String platform_name;
-	String architecture;
+	String architectures; // Separated by commas.
+	bool universal = false;
 	String library_name;
 	Dictionary outlines; // By path.
 	HashMap<String, PackedStringArray> built_in_scripts; // By the file they are in.
@@ -55,6 +58,8 @@ class HENativeExportPlugin : public EditorExportPlugin {
 	Error _fail(const String &p_message);
 	Error _compile(const PackedStringArray &p_scripts);
 	bool _is_template_supported() const;
+	// Merges the libraries of the architectures when the platform wants a single one. Empty if it fails.
+	String _merge_libraries(const HENativeCompiler::Options &p_options) const;
 
 protected:
 	virtual void _export_begin(const HashSet<String> &p_features, bool p_debug, const String &p_path, int p_flags) override;

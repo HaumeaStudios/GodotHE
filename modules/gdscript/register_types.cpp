@@ -36,6 +36,7 @@
 #include "gdscript_resource_format.h"
 #include "gdscript_tokenizer_buffer.h"
 #include "gdscript_utility_functions.h"
+#include "he_native.h"
 
 #ifdef TOOLS_ENABLED
 #include "editor/blueprint/he_blueprint_editor.h"
@@ -165,6 +166,11 @@ void initialize_gdscript_module(ModuleInitializationLevel p_level) {
 		gdscript_cache = memnew(GDScriptCache);
 
 		GDScriptUtilityFunctions::register_functions();
+
+#if defined(WEB_ENABLED) && !defined(TOOLS_ENABLED)
+		// Opening a library waits for every thread, and the one of the audio never answers.
+		HEGDScriptNative::load_exported_library();
+#endif
 	}
 
 #ifdef TOOLS_ENABLED

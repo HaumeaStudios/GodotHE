@@ -34,13 +34,14 @@
 #include "../gdscript_tokenizer_buffer.h"
 #include "../he_native.h"
 #include "../he_native_data.h"
-#include "he_native_compiler.h"
 
+#include "core/config/project_settings.h"
 #include "core/io/config_file.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/zip_io.h"
 #include "editor/export/he_export_options.h"
+#include "editor/export/lipo.h"
 #include "editor/file_system/editor_paths.h"
 #include "editor/settings/editor_settings.h"
 
@@ -78,22 +79,50 @@ void HENativeExportPlugin::_export_begin(const HashSet<String> &p_features, bool
 		return;
 	}
 
-	platform_name = p_features.has("windows") ? "windows" : (p_features.has("macos") ? "macos" : "linux");
-	architecture = String();
-	int architectures = 0;
-	for (const char *name : { "x86_64", "arm64", "x86_32", "arm32", "universal" }) {
+	platform_name = "linux";
+	for (const char *name : { "windows", "macos", "android", "ios", "visionos", "web" }) {
 		if (p_features.has(name)) {
-			architecture = name;
-			architectures++;
+			platform_name = name;
 		}
 	}
-	if (architectures != 1 || !HENativeCompiler::is_target_supported(platform_name, architecture)) {
-		failure = TTR("Native code is only available for exports of a single architecture, x86_64 or arm64.");
-		return;
+	universal = p_features.has("universal");
+	PackedStringArray list;
+	if (platform_name == "web") {
+		list.push_back(p_features.has("threads") ? "wasm32_threads" : "wasm32");
+		if (!p_features.has("web_extensions")) {
+			failure = TTR("Native code on the web needs the \"Extensions Support\" option of the preset.");
+		}
+	} else if (universal) {
+		list = { "arm64", "x86_64" };
+	} else {
+		for (const char *name : { "arm64", "arm32", "x86_64", "x86_32" }) {
+			if (p_features.has(name)) {
+				list.push_back(name);
+			}
+		}
+	}
+	for (const String &name : list) {
+		if (!HENativeCompiler::is_target_supported(platform_name, name)) {
+			failure = vformat(TTR("Native code is not available for the architecture %s."), name);
+		}
+	}
+	if (list.is_empty() || (list.size() > 1 && !universal && platform_name != "android")) {
+		failure = TTR("Native code is not available for the architecture of this preset.");
 	}
 
-	const String library_extension = platform_name == "windows" ? ".dll" : (platform_name == "macos" ? ".dylib" : ".so");
-	library_name = p_path.get_file().get_basename() + ".scripts" + library_extension;
+	if (platform_name == "ios" || platform_name == "visionos") {
+		library_name = "he_scripts.dylib";
+		list.push_back("arm64_simulator");
+		if (platform_name == "ios") {
+			list.push_back("x86_64_simulator");
+		}
+	} else if (platform_name == "android") {
+		library_name = "libhe_scripts.so"; // The system only accepts names like this one.
+	} else {
+		const String extension_name = platform_name == "windows" ? ".dll" : (platform_name == "macos" ? ".dylib" : (platform_name == "web" ? ".wasm" : ".so"));
+		library_name = p_path.get_file().get_basename() + ".scripts" + extension_name;
+	}
+	architectures = String(",").join(list);
 }
 
 static bool _has_text(const Vector<uint8_t> &p_data, const CharString &p_text) {
@@ -112,18 +141,11 @@ static bool _has_text(const Vector<uint8_t> &p_data, const CharString &p_text) {
 	return false;
 }
 
-bool HENativeExportPlugin::_is_template_supported() const {
-	if (platform_name != "macos") {
-		return _has_text(FileAccess::get_file_as_bytes(export_path), HEGDScriptData::MAGIC); // Already copied there.
-	}
-
-	String path = String(get_export_preset()->get("custom_template/release")).strip_edges();
-	if (path.is_empty()) {
-		path = Dictionary(get_export_platform()->call("find_export_template", "macos.zip")).get("path", String());
-	}
+// In any of the files of a template.
+static bool _zip_has_text(const String &p_path, const CharString &p_text) {
 	Ref<FileAccess> io_file;
 	zlib_filefunc_def io = zipio_create_io(&io_file);
-	unzFile zip = unzOpen2(path.utf8().get_data(), &io);
+	unzFile zip = unzOpen2(p_path.utf8().get_data(), &io);
 	if (!zip) {
 		return false;
 	}
@@ -131,16 +153,101 @@ bool HENativeExportPlugin::_is_template_supported() const {
 	for (int result = unzGoToFirstFile(zip); result == UNZ_OK && !found; result = unzGoToNextFile(zip)) {
 		unz_file_info info;
 		char name[16384];
-		if (unzGetCurrentFileInfo(zip, &info, name, sizeof(name), nullptr, 0, nullptr, 0) != UNZ_OK || !String::utf8(name).get_file().begins_with("godot_macos_release") || unzOpenCurrentFile(zip) != UNZ_OK) {
+		if (unzGetCurrentFileInfo(zip, &info, name, sizeof(name), nullptr, 0, nullptr, 0) != UNZ_OK) {
+			break;
+		}
+		// The engine is never small, and some templates have the debug build too.
+		if (info.uncompressed_size < 1024 * 1024 || info.uncompressed_size > INT32_MAX || String::utf8(name).get_file().contains("debug") || unzOpenCurrentFile(zip) != UNZ_OK) {
 			continue;
 		}
 		Vector<uint8_t> data;
 		data.resize(info.uncompressed_size);
-		found = unzReadCurrentFile(zip, data.ptrw(), data.size()) == data.size() && _has_text(data, HEGDScriptData::MAGIC);
+		found = unzReadCurrentFile(zip, data.ptrw(), data.size()) == data.size() && _has_text(data, p_text);
 		unzCloseCurrentFile(zip);
 	}
 	unzClose(zip);
 	return found;
+}
+
+bool HENativeExportPlugin::_is_template_supported() const {
+	if (platform_name == "windows" || platform_name == "linux") {
+		return _has_text(FileAccess::get_file_as_bytes(export_path), HEGDScriptData::MAGIC); // Already copied there.
+	}
+
+	const Ref<EditorExportPreset> preset = get_export_preset();
+	if (platform_name == "android" && bool(preset->get("gradle_build/use_gradle_build"))) {
+		const String dir = "res://android/build/libs/release";
+		for (const String &file : DirAccess::get_files_at(dir)) {
+			if (file.has_extension("aar") && _zip_has_text(ProjectSettings::get_singleton()->globalize_path(dir.path_join(file)), HEGDScriptData::MAGIC)) {
+				return true;
+			}
+		}
+		return false;
+	}
+	String path = String(preset->get("custom_template/release")).strip_edges();
+	if (path.is_empty()) {
+		String name = platform_name + ".zip";
+		if (platform_name == "android") {
+			name = "android_release.apk";
+		} else if (platform_name == "web") {
+			name = architectures == "wasm32" ? "web_dlink_nothreads_release.zip" : "web_dlink_release.zip";
+		}
+		path = Dictionary(get_export_platform()->call("find_export_template", name)).get("path", String());
+	}
+	return _zip_has_text(path, HEGDScriptData::MAGIC);
+}
+
+String HENativeExportPlugin::_merge_libraries(const HENativeCompiler::Options &p_options) const {
+	const auto merge = [&](const PackedStringArray &p_architectures, const String &p_output) {
+		Vector<String> files;
+		for (const String &name : p_architectures) {
+			files.push_back(HENativeCompiler::get_library_path(p_options, name));
+		}
+		DirAccess::make_dir_recursive_absolute(p_output.get_base_dir());
+		return files.size() == 1 ? DirAccess::copy_absolute(files[0], p_output) == OK : LipO::create_file(p_output, files);
+	};
+	if (platform_name == "macos") {
+		return merge({ "arm64", "x86_64" }, p_options.output) ? p_options.output : String();
+	}
+
+	// One library for devices and another one for the simulator.
+	const bool ios = platform_name == "ios";
+	const String framework = p_options.output.get_basename() + ".xcframework";
+	const String device = ios ? "ios-arm64" : "xros-arm64";
+	const String simulator = ios ? "ios-arm64_x86_64-simulator" : "xros-arm64-simulator";
+	PackedStringArray simulator_architectures = { "arm64_simulator" };
+	if (ios) {
+		simulator_architectures.push_back("x86_64_simulator");
+	}
+	if (!merge({ "arm64" }, framework.path_join(device).path_join(library_name)) || !merge(simulator_architectures, framework.path_join(simulator).path_join(library_name))) {
+		return String();
+	}
+	String plist = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>AvailableLibraries</key>\n\t<array>\n";
+	for (const bool is_simulator : { false, true }) {
+		const auto add = [&](const String &p_key, const String &p_value) {
+			plist += vformat("\t\t\t<key>%s</key>\n\t\t\t<string>%s</string>\n", p_key, p_value);
+		};
+		plist += "\t\t<dict>\n";
+		add("BinaryPath", library_name);
+		add("LibraryIdentifier", is_simulator ? simulator : device);
+		add("LibraryPath", library_name);
+		plist += "\t\t\t<key>SupportedArchitectures</key>\n\t\t\t<array>\n\t\t\t\t<string>arm64</string>\n";
+		if (is_simulator && ios) {
+			plist += "\t\t\t\t<string>x86_64</string>\n";
+		}
+		plist += "\t\t\t</array>\n";
+		add("SupportedPlatform", ios ? "ios" : "xros");
+		if (is_simulator) {
+			add("SupportedPlatformVariant", "simulator");
+		}
+		plist += "\t\t</dict>\n";
+	}
+	plist += "\t</array>\n\t<key>CFBundlePackageType</key>\n\t<string>XFWK</string>\n\t<key>XCFrameworkFormatVersion</key>\n\t<string>1.0</string>\n</dict>\n</plist>\n";
+	Ref<FileAccess> file = FileAccess::open(framework.path_join("Info.plist"), FileAccess::WRITE);
+	if (file.is_null() || !file->store_string(plist)) {
+		return String();
+	}
+	return framework;
 }
 
 Error HENativeExportPlugin::_export_files_begin(const HashSet<String> &p_paths) {
@@ -187,18 +294,28 @@ Error HENativeExportPlugin::_compile(const PackedStringArray &p_scripts) {
 	};
 	remove_files(true);
 
+	String error;
 	HENativeCompiler::Options options;
-	options.compiler = EDITOR_GET("export/he_native/compiler");
+	options.compiler = HENativeCompiler::require_compiler(EDITOR_GET("export/he_native/compiler"), platform_name, architectures, error);
+	if (options.compiler.is_empty()) {
+		return _fail(error);
+	}
 	options.platform = platform_name;
-	options.architecture = architecture;
+	options.architecture = architectures;
 	options.output = library_path;
 	options.only_native = only_native;
 	options.lines = lines;
 	for (const KeyValue<String, PackedStringArray> &E : built_in_scripts) {
 		options.built_in_scripts.append_array(E.value);
 	}
+	const PackedStringArray list = architectures.split(",");
+	for (const String &name : list) {
+		const String path = HENativeCompiler::get_library_path(options, name);
+		if (FileAccess::exists(path)) {
+			DirAccess::remove_absolute(path);
+		}
+	}
 	Dictionary result;
-	String error;
 	if (HENativeCompiler::compile_scripts(p_scripts, release, options, result, error) != OK) {
 		remove_files(true);
 		return _fail(error);
@@ -207,7 +324,7 @@ Error HENativeExportPlugin::_compile(const PackedStringArray &p_scripts) {
 	if (failed > 0) {
 		_add_message(EditorExportPlatform::EXPORT_MESSAGE_WARNING, vformat(TTR("%d scripts have errors and won't have native code."), failed));
 	}
-	if (!FileAccess::exists(library_path)) {
+	if (!FileAccess::exists(HENativeCompiler::get_library_path(options, list[0]))) {
 		remove_files(false);
 		return _fail(TTR("No function could be compiled to native code."));
 	}
@@ -229,10 +346,23 @@ Error HENativeExportPlugin::_compile(const PackedStringArray &p_scripts) {
 	Ref<ConfigFile> manifest;
 	manifest.instantiate();
 	manifest->set_value("library", "file", library_name);
-	manifest->set_value("library", "sha256", FileAccess::get_sha256(library_path));
+	manifest->set_value("library", "id", result.get("id", String()));
 	manifest->set_value("library", "lines", lines);
+	if (platform_name == "android") {
+		for (const String &name : list) {
+			add_shared_object(HENativeCompiler::get_library_path(options, name), { name });
+		}
+	} else {
+		const String path = list.size() > 1 ? _merge_libraries(options) : library_path;
+		if (path.is_empty()) {
+			return _fail(TTR("Can't join the libraries of the architectures."));
+		}
+		if (platform_name == "windows" || platform_name == "linux") {
+			manifest->set_value("library", "sha256", FileAccess::get_sha256(path));
+		}
+		add_shared_object(path, Vector<String>());
+	}
 	add_file(HEGDScriptNative::MANIFEST_PATH, manifest->encode_to_text().to_utf8_buffer(), false);
-	add_shared_object(library_path, Vector<String>());
 
 	print_line(vformat("Native scripts: %d functions.", int(result.get("functions", 0))));
 	return OK;
