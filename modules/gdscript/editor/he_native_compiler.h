@@ -49,12 +49,15 @@ public:
 		bool only_native = false;
 		bool lines = false; // Keep track of the lines in release code.
 		bool symbols = false; // Names and lines of the scripts for native debuggers and profilers, in other files.
+		String objects_dir; // Keeps the built files there to use them again, only with MSVC.
 		PackedStringArray built_in_scripts; // Paths inside of scenes and resources.
 	};
 
 	struct Statistics {
 		int functions = 0;
 		int instructions = 0;
+		int unoptimized_functions = 0;
+		int failed_functions = 0; // The C compiler can't build them, so they stay in the virtual machine.
 	};
 
 private:
@@ -69,9 +72,18 @@ private:
 
 	struct Compiled {
 		String name;
+		String path;
 		uint64_t hash[2] = {};
 		String source;
 		String location;
+	};
+
+	// A file with generated code.
+	struct Unit {
+		String name; // Without extension.
+		LocalVector<uint32_t> functions;
+		int size = 0;
+		bool failed = false;
 	};
 
 	static inline HENativeCompiler *singleton = nullptr;
@@ -87,7 +99,11 @@ private:
 	void _add_function(const GDScriptFunction *p_function, const HEGDScriptNative::Code &p_code);
 	String _write_instruction(const GDScriptFunction *p_function, const HEGDScriptNative::Code &p_code, const HEGDScriptNative::Instruction &p_instruction) const;
 	static String _get_prelude();
-	Error _write_sources(const String &p_dir, Vector<String> &r_files) const;
+	Error _write_sources(const String &p_dir, bool p_msvc, const String &p_objects_dir, LocalVector<Unit> &r_units) const;
+	Error _write_library(const String &p_dir, const LocalVector<Unit> &p_units) const;
+	Error _build_msvc(const Options &p_options, const String &p_compiler, const String &p_dir, const String &p_symbols_name, LocalVector<Unit> &p_units, String &r_error);
+	void _print_progress(int64_t p_done, int64_t p_total) const;
+	bool print_progress = false;
 	String _get_id() const;
 	bool symbols = false;
 
@@ -111,7 +127,7 @@ public:
 	void end();
 	bool has_functions() const { return !compiled.is_empty(); }
 	const Statistics &get_statistics() const { return statistics; }
-	Error build(const Options &p_options, String &r_error) const;
+	Error build(const Options &p_options, String &r_error);
 
 	// The script without its code. Fails if it wouldn't declare the same. Only while there is a collector.
 	static String make_outline(const Ref<GDScript> &p_script, String &r_error);
@@ -125,7 +141,8 @@ public:
 	static String get_data_path(const String &p_output) { return p_output.get_basename() + ".data"; }
 	static String get_outlines_path(const String &p_output) { return p_output.get_basename() + ".outlines"; } // Dictionary of texts by path.
 
-	// Compiles scripts in another process. The result has the keys that `run_request` writes.
+	// Compiles scripts in another process and shows the progress. Returns `ERR_SKIP` if it's canceled.
+	// The result has the keys that `run_request` writes.
 	// With several architectures, separated by commas, there is a library in a folder for each one.
 	static String get_library_path(const Options &p_options, const String &p_architecture);
 	static bool has_symbols(const String &p_platform) { return p_platform == "windows" || p_platform == "linux" || p_platform == "android"; }

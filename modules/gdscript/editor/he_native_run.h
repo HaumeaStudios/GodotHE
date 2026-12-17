@@ -38,9 +38,9 @@ class EditorFileSystemDirectory;
 // Runs the project from the editor with its scripts compiled to native code.
 class HENativeRun {
 	static void _find_scripts(EditorFileSystemDirectory *p_directory, PackedStringArray &r_scripts);
-	static String _get_library(Dictionary &r_result, String &r_error);
+	static String _get_library(Dictionary &r_result, String &r_error, bool &r_canceled);
 
 public:
-	static void prepare();
+	static bool prepare(); // False if the user cancels.
 	static void report();
 };

@@ -68,7 +68,7 @@ public:
 	inline static EditorRunInstanceRequestScreenshot instance_rq_screenshot_callback = nullptr;
 
 	// Set by the GDScript module.
-	inline static void (*native_prepare_callback)() = nullptr;
+	inline static bool (*native_prepare_callback)() = nullptr;
 	inline static void (*native_report_callback)() = nullptr;
 	static bool is_native_enabled();
 	static void set_native_enabled(bool p_enabled);

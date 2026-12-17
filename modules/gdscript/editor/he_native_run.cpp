@@ -45,6 +45,7 @@
 #include "editor/editor_node.h"
 #include "editor/file_system/editor_file_system.h"
 #include "editor/file_system/editor_paths.h"
+#include "editor/gui/editor_toaster.h"
 #include "editor/run/editor_run.h"
 #include "editor/settings/editor_settings.h"
 
@@ -59,7 +60,8 @@ void HENativeRun::_find_scripts(EditorFileSystemDirectory *p_directory, PackedSt
 	}
 }
 
-String HENativeRun::_get_library(Dictionary &r_result, String &r_error) {
+String HENativeRun::_get_library(Dictionary &r_result, String &r_error, bool &r_canceled) {
+	r_canceled = false;
 	PackedStringArray scripts;
 	_find_scripts(EditorFileSystem::get_singleton()->get_filesystem(), scripts);
 	if (scripts.is_empty()) {
@@ -100,13 +102,24 @@ String HENativeRun::_get_library(Dictionary &r_result, String &r_error) {
 		}
 	}
 
-	EditorProgress progress("he_native_run", TTR("Compiling Scripts"), 1);
+	for (const String &folder : DirAccess::get_directories_at(dir)) {
+		if (folder.begins_with("run_") && folder.ends_with("_build")) {
+			Ref<DirAccess> build_dir = DirAccess::open(dir.path_join(folder));
+			if (build_dir.is_valid()) {
+				build_dir->erase_contents_recursive();
+				DirAccess::remove_absolute(dir.path_join(folder));
+			}
+		}
+	}
+
 	options.compiler = HENativeCompiler::require_compiler(options.compiler, options.platform, options.architecture, r_error);
 	if (options.compiler.is_empty()) {
 		return String();
 	}
-	progress.step(vformat(TTR("Compiling %d scripts to native code..."), scripts.size()), 0);
-	if (HENativeCompiler::compile_scripts(scripts, false, options, r_result, r_error) != OK) {
+	options.objects_dir = dir.path_join("run_objects");
+	const Error err = HENativeCompiler::compile_scripts(scripts, false, options, r_result, r_error);
+	if (err != OK) {
+		r_canceled = err == ERR_SKIP;
 		return String();
 	}
 	if (!FileAccess::exists(options.output)) {
@@ -119,22 +132,38 @@ String HENativeRun::_get_library(Dictionary &r_result, String &r_error) {
 	return options.output;
 }
 
-void HENativeRun::prepare() {
+bool HENativeRun::prepare() {
 	OS::get_singleton()->unset_environment(HEGDScriptNative::ENV_LIBRARY);
 	if (!EditorRun::is_native_enabled()) {
-		return;
+		return true;
 	}
 	Dictionary result;
 	String error;
-	const String library = _get_library(result, error);
+	bool canceled = false;
+	const String library = _get_library(result, error, canceled);
+	if (canceled) {
+		return false;
+	}
 	String message;
 	EditorLog::MessageType type = EditorLog::MSG_TYPE_EDITOR;
 	if (library.is_empty()) {
 		message = error + "\n" + TTR("Scripts will run in the virtual machine.");
-		type = EditorLog::MSG_TYPE_WARNING;
+		type = EditorLog::MSG_TYPE_ERROR;
+		EditorToaster::get_singleton()->popup_str(TTR("The scripts could not be compiled to native code, so the project runs in the virtual machine. The Output panel has the details."), EditorToaster::SEVERITY_ERROR, error);
 	} else {
 		OS::get_singleton()->set_environment(HEGDScriptNative::ENV_LIBRARY, ProjectSettings::get_singleton()->globalize_path(library));
 		message = vformat(TTR("Native scripts: %d functions."), int(result.get("functions", 0)));
+		const int failed = result.get("failed_functions", 0);
+		if (failed > 0) {
+			const String text = vformat(TTR("The C compiler failed with %d functions, which will run in the virtual machine."), failed);
+			message += "\n" + text;
+			type = EditorLog::MSG_TYPE_WARNING;
+			EditorToaster::get_singleton()->popup_str(text, EditorToaster::SEVERITY_WARNING);
+		}
+		const int unoptimized = result.get("unoptimized_functions", 0);
+		if (unoptimized > 0) {
+			message += "\n" + vformat(TTR("The C compiler could not optimize %d functions."), unoptimized);
+		}
 		List<String> breakpoints;
 		EditorNode::get_editor_data().get_editor_breakpoints(&breakpoints);
 		if (!breakpoints.is_empty() && !EditorDebuggerNode::get_singleton()->is_skip_breakpoints()) {
@@ -144,12 +173,14 @@ void HENativeRun::prepare() {
 	}
 	// The log can be cleared when the project starts.
 	callable_mp(EditorNode::get_log(), &EditorLog::add_message).call_deferred(message, type);
+	return true;
 }
 
 void HENativeRun::report() {
 	Dictionary result;
 	String error;
-	if (_get_library(result, error).is_empty()) {
+	bool canceled = false;
+	if (_get_library(result, error, canceled).is_empty()) {
 		EditorNode::get_log()->add_message(error, EditorLog::MSG_TYPE_WARNING);
 		return;
 	}

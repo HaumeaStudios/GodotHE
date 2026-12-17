@@ -168,8 +168,9 @@ Error EditorRun::run(const String &p_scene, const String &p_write_movie, const V
 		}
 	}
 
-	if (native_prepare_callback) {
-		native_prepare_callback();
+	if (native_prepare_callback && !native_prepare_callback()) {
+		OS::get_singleton()->unset_environment("GODOT_EDITOR_CUSTOM_FEATURES");
+		return ERR_SKIP;
 	}
 
 	String exec = OS::get_singleton()->get_executable_path();

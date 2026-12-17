@@ -273,6 +273,11 @@ bool ProgressDialog::task_step(const String &p_task, const String &p_state, int 
 	return canceled;
 }
 
+void ProgressDialog::set_task_indeterminate(const String &p_task, bool p_indeterminate) {
+	ERR_FAIL_COND(!tasks.has(p_task));
+	tasks[p_task].progress->set_indeterminate(p_indeterminate);
+}
+
 void ProgressDialog::end_task(const String &p_task) {
 	ERR_FAIL_COND(!tasks.has(p_task));
 	Task &t = tasks[p_task];
