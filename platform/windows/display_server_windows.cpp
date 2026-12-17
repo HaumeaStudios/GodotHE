@@ -4638,6 +4638,11 @@ bool DisplayServerWindows::process_raw_input() {
 void DisplayServerWindows::process_events() {
 	ERR_FAIL_COND(!Thread::is_main_thread());
 
+	// The editor waits for modal windows by processing events, also from the callbacks of input events.
+	if (Engine::get_singleton()->is_editor_hint()) {
+		in_dispatch_input_event = false;
+	}
+
 	if (!drop_events) {
 #ifdef SDL_ENABLED
 		if (joypad_sdl) {

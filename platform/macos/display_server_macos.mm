@@ -46,6 +46,7 @@
 #import "native_menu_macos.h"
 #import "os_macos.h"
 
+#include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/input/input.h"
 #include "core/io/file_access.h"
@@ -3302,6 +3303,10 @@ Error DisplayServerMacOS::remove_embedded_process(ProcessID p_pid) {
 #endif
 
 void DisplayServerMacOS::process_events() {
+	// The editor waits for modal windows by processing events, also from the callbacks of input events.
+	if (Engine::get_singleton()->is_editor_hint()) {
+		in_dispatch_input_event = false;
+	}
 	_process_events(true);
 }
 
