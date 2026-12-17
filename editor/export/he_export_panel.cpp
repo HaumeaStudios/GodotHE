@@ -54,6 +54,8 @@ void HEExportPanel::_update() {
 	only_native->set_pressed_no_signal(HEExportOptions::is_only_native_enabled(preset));
 	native_lines->set_disabled(!HEExportOptions::is_native_enabled(preset));
 	native_lines->set_pressed_no_signal(HEExportOptions::is_native_lines_enabled(preset));
+	native_symbols->set_disabled(!HEExportOptions::is_native_enabled(preset));
+	native_symbols->set_pressed_no_signal(HEExportOptions::is_native_symbols_enabled(preset));
 	protect->set_disabled(!supported);
 	protect->set_pressed_no_signal(enabled);
 	const String current = enabled ? HEExportOptions::get_key(preset) : String();
@@ -75,6 +77,10 @@ void HEExportPanel::_native_toggled(bool p_pressed) {
 void HEExportPanel::_only_native_toggled(bool p_pressed) {
 	HEExportOptions::set_only_native_enabled(preset, p_pressed);
 	_update();
+}
+
+void HEExportPanel::_native_symbols_toggled(bool p_pressed) {
+	HEExportOptions::set_native_symbols_enabled(preset, p_pressed);
 }
 
 void HEExportPanel::_native_lines_toggled(bool p_pressed) {
@@ -135,7 +141,7 @@ HEExportPanel::HEExportPanel() {
 	Label *native_info = memnew(Label);
 	native_info->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
 	native_info->set_custom_minimum_size(Size2(200, 0));
-	native_info->set_text(TTRC("Speeds up the calculations and loops of the scripts, typed code the most. Everything else runs in the virtual machine as usual. Uses Visual Studio, Clang, GCC or Zig. If none can build for the platform, Zig is downloaded the first time (about 100 MB)."));
+	native_info->set_text(TTRC("Makes the scripts faster, typed code the most. Debugging and hot reload work as usual. Uses Visual Studio, Clang, GCC or Zig. If none can build for the platform, Zig is downloaded the first time (about 100 MB)."));
 	add_child(native_info);
 
 	only_native = memnew(CheckButton);
@@ -154,6 +160,12 @@ HEExportPanel::HEExportPanel() {
 	native_lines->set_tooltip_text(TTRC("Release exports print which functions and lines of the scripts were running when the game crashes. Every call and line is a bit slower."));
 	native_lines->connect(SceneStringName(toggled), callable_mp(this, &HEExportPanel::_native_lines_toggled));
 	add_child(native_lines);
+
+	native_symbols = memnew(CheckButton);
+	native_symbols->set_text(TTRC("Symbols for Native Debuggers and Profilers"));
+	native_symbols->set_tooltip_text(TTRC("Writes the names of the functions of the scripts in a file apart, in the \".godot/he/native/symbols\" folder. It is never exported. Only for Windows, Linux and Android."));
+	native_symbols->connect(SceneStringName(toggled), callable_mp(this, &HEExportPanel::_native_symbols_toggled));
+	add_child(native_symbols);
 
 	protect = memnew(CheckButton);
 	protect->set_text(TTRC("Protect Exported Game"));

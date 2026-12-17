@@ -42,12 +42,13 @@ class HENativeCompiler {
 public:
 	struct Options {
 		String compiler; // Empty to find one.
-		String platform; // "windows", "linux" or "macos".
-		String architecture; // "x86_64" or "arm64".
+		String platform; // "windows", "linux", "macos", "android", "ios", "visionos" or "web".
+		String architecture; // Several ones, separated by commas, only for `compile_scripts`.
 		String output;
 		// The game won't have the code of the scripts, so all of them have to be compiled.
 		bool only_native = false;
 		bool lines = false; // Keep track of the lines in release code.
+		bool symbols = false; // Names and lines of the scripts for native debuggers and profilers, in other files.
 		PackedStringArray built_in_scripts; // Paths inside of scenes and resources.
 	};
 
@@ -70,6 +71,7 @@ private:
 		String name;
 		uint64_t hash[2] = {};
 		String source;
+		String location;
 	};
 
 	static inline HENativeCompiler *singleton = nullptr;
@@ -87,6 +89,7 @@ private:
 	static String _get_prelude();
 	Error _write_sources(const String &p_dir, Vector<String> &r_files) const;
 	String _get_id() const;
+	bool symbols = false;
 
 	// Tables of the functions, see `HEGDScriptData`.
 	bool keep_codes = false;
@@ -125,6 +128,8 @@ public:
 	// Compiles scripts in another process. The result has the keys that `run_request` writes.
 	// With several architectures, separated by commas, there is a library in a folder for each one.
 	static String get_library_path(const Options &p_options, const String &p_architecture);
+	static bool has_symbols(const String &p_platform) { return p_platform == "windows" || p_platform == "linux" || p_platform == "android"; }
+	static String get_symbols_path(const Options &p_options, const String &p_id) { return p_options.output.get_base_dir().path_join("symbols").path_join(p_id); }
 	static Error compile_scripts(const PackedStringArray &p_scripts, bool p_release, const Options &p_options, Dictionary &r_result, String &r_error);
 	static String get_host_platform();
 	static String get_host_architecture();

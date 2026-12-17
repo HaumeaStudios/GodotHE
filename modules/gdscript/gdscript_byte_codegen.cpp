@@ -412,7 +412,7 @@ GDScriptFunction *GDScriptByteCodeGenerator::write_end() {
 	function->gds_utilities_names = gds_utilities_names;
 #endif
 
-	HEGDScriptNative::function_compiled(function, he_operators);
+	HEGDScriptNative::function_compiled(function, he_operators, he_lines);
 
 	ended = true;
 	return function;
@@ -1840,6 +1840,9 @@ void GDScriptByteCodeGenerator::write_breakpoint() {
 }
 
 void GDScriptByteCodeGenerator::write_newline(int p_line) {
+	if (HEGDScriptNative::is_collecting()) {
+		he_lines.push_back({ int(opcodes.size()), p_line });
+	}
 	const bool he_release = HEGDScriptNative::is_release_codegen();
 	if (he_release ? HEGDScriptNative::is_tracking_lines() : GDScriptLanguage::get_singleton()->should_track_call_stack()) {
 		// Add newline for debugger and stack tracking if enabled in the project settings.

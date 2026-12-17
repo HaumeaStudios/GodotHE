@@ -483,10 +483,11 @@ bool HEGDScriptNative::decode(const GDScriptFunction *p_function, const LocalVec
 	return true;
 }
 
-void HEGDScriptNative::function_compiled(GDScriptFunction *p_function, const LocalVector<Operator> &p_operators) {
+void HEGDScriptNative::function_compiled(GDScriptFunction *p_function, const LocalVector<Operator> &p_operators, const LocalVector<Line> &p_lines) {
 	if (collector) {
 		Code code;
 		if (decode(p_function, p_operators, code)) {
+			code.lines = p_lines;
 			collector(p_function, code);
 		} else {
 			ERR_PRINT(vformat("Can't decode the byte-code of \"%s\" in \"%s\".", p_function->get_name(), p_function->get_source()));

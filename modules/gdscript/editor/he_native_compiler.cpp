@@ -688,13 +688,14 @@ String HENativeCompiler::_write_instruction(const GDScriptFunction *p_function, 
 }
 
 void HENativeCompiler::_find_slow_lines(const GDScriptFunction *p_function, const HEGDScriptNative::Code &p_code) {
-	int line = 0;
+	int line = p_function->_initial_line;
+	uint32_t next_line = 0;
 	const uint32_t first = slow_lines.size();
 	for (const HEGDScriptNative::Instruction &instruction : p_code.instructions) {
+		while (next_line < p_code.lines.size() && p_code.lines[next_line].ip <= instruction.ip) {
+			line = p_code.lines[next_line++].line;
+		}
 		switch (instruction.opcode) {
-			case F::OPCODE_LINE:
-				line = p_function->_code_ptr[instruction.ip + 1];
-				break;
 			case F::OPCODE_OPERATOR:
 			case F::OPCODE_GET_KEYED:
 			case F::OPCODE_SET_KEYED:
@@ -772,7 +773,17 @@ void HENativeCompiler::_add_function(const GDScriptFunction *p_function, const H
 		source += entries.as_string();
 		source += "}\n";
 	}
+	const String symbol_file = ProjectSettings::get_singleton()->globalize_path(String(p_function->get_source()).get_slice("::", 0)).c_escape();
+	int symbol_line = MAX(p_function->_initial_line, 1);
+	uint32_t next_line = 0;
+	const String location = vformat("#line %d \"%s\"\n", symbol_line, symbol_file);
 	for (const HEGDScriptNative::Instruction &instruction : p_code.instructions) {
+		if (symbols) {
+			while (next_line < p_code.lines.size() && p_code.lines[next_line].ip <= instruction.ip) {
+				symbol_line = MAX(p_code.lines[next_line++].line, 1);
+			}
+			source += vformat("#line %d \"%s\"\n", symbol_line, symbol_file);
+		}
 		if (targets.has(instruction.ip)) {
 			source += vformat("L%d:;", instruction.ip);
 		}
@@ -784,6 +795,13 @@ void HENativeCompiler::_add_function(const GDScriptFunction *p_function, const H
 
 	Compiled result;
 	result.name = vformat("f%d", compiled.size());
+	if (symbols) {
+		result.location = location;
+		const String name = "_" + String(p_function->get_source()).get_file().get_basename() + "_" + String(p_function->get_name());
+		for (int i = 0; i < name.length(); i++) {
+			result.name += is_ascii_identifier_char(name[i]) ? String::chr(name[i]) : String("_");
+		}
+	}
 	memcpy(result.hash, p_code.hash, sizeof(result.hash));
 	result.source = source.as_string();
 	compiled.push_back(result);
@@ -848,7 +866,7 @@ Error HENativeCompiler::_write_sources(const String &p_dir, Vector<String> &r_fi
 		StringBuilder source;
 		source += "#include \"prelude.h\"\n";
 		for (uint32_t i = from; i < MIN(count, from + FUNCTIONS_PER_FILE); i++) {
-			source += "HIDDEN int32_t " + compiled[i].name + compiled[i].source;
+			source += compiled[i].location + "HIDDEN int32_t " + compiled[i].name + compiled[i].source;
 		}
 		const String file = vformat("scripts_%d.c", from / FUNCTIONS_PER_FILE);
 		err = _write_text(p_dir.path_join(file), source.as_string());
@@ -1003,9 +1021,13 @@ String HENativeCompiler::find_compiler(const String &p_platform, const String &p
 	return String();
 }
 
-static Error _finish_build(const String &p_dir, const String &p_output, String &r_error) {
+static Error _finish_build(const String &p_dir, const String &p_output, String &r_error, const String &p_symbols = String()) {
 	DirAccess::make_dir_recursive_absolute(p_output.get_base_dir());
-	const Error err = DirAccess::copy_absolute(p_dir.path_join("library.dll"), p_output);
+	Error err = DirAccess::copy_absolute(p_dir.path_join("library.dll"), p_output);
+	if (err == OK && !p_symbols.is_empty()) {
+		DirAccess::make_dir_recursive_absolute(p_symbols.get_base_dir());
+		err = DirAccess::copy_absolute(p_dir.path_join("library.symbols"), p_symbols);
+	}
 
 	// The generated code is not needed anymore and it says a lot about the scripts.
 	Ref<DirAccess> build_dir = DirAccess::open(p_dir);
@@ -1103,20 +1125,37 @@ Error HENativeCompiler::build(const Options &p_options, String &r_error) const {
 		DirAccess::remove_absolute(output);
 	}
 
+	const bool with_symbols = p_options.symbols && has_symbols(p_options.platform);
+	const bool windows = p_options.platform == "windows";
+	const String id = _get_id();
+	const String symbols_name = "he_scripts_" + id.left(8);
+	String symbols_path;
+	if (with_symbols) {
+		// Debuggers look for the files by these names.
+		symbols_path = ProjectSettings::get_singleton()->globalize_path(get_symbols_path(p_options, id)).path_join(p_options.architecture);
+		symbols_path = symbols_path.path_join(windows ? symbols_name + ".pdb" : ".build-id/" + id.left(2) + "/" + id.substr(2) + ".debug");
+	}
+
 	String log;
 	int exit_code = -1;
 	List<String> arguments;
+	List<String> symbols_arguments;
 	String program;
+	String built = "library.dll";
 	if (compiler.get_file() == "vcvarsall.bat") {
 		const String target = p_options.architecture == "arm64" ? "arm64" : "x64";
 		const String host = get_host_architecture() == "arm64" ? "arm64" : "x64";
 		String script = "@echo off\r\nset VSCMD_SKIP_SENDTELEMETRY=1\r\ncd /d \"%~dp0\"\r\n";
 		script += vformat("call \"%s\" %s >nul\r\nif errorlevel 1 exit /b 1\r\n", compiler.replace_char('/', '\\'), target == host ? target : host + "_" + target);
-		script += "cl /nologo /c /MP /O2 /Oi /GS- /Gy /fp:precise /W1 /TC";
+		script += String("cl /nologo /c /MP /O2 /Oi /GS- /Gy /fp:precise /W1 /TC") + (with_symbols ? " /Z7" : "");
 		for (const String &file : files) {
 			script += " " + file;
 		}
-		script += "\r\nif errorlevel 1 exit /b 1\r\nlink /nologo /DLL /NOENTRY /NODEFAULTLIB /OPT:REF /OPT:ICF /Brepro /OUT:library.dll *.obj chkstk.obj\r\n";
+		script += "\r\nif errorlevel 1 exit /b 1\r\nlink /nologo /DLL /NOENTRY /NODEFAULTLIB /OPT:REF /OPT:ICF /Brepro /OUT:library.dll *.obj chkstk.obj";
+		if (with_symbols) {
+			script += vformat(" /DEBUG:FULL /PDB:library.symbols /PDBALTPATH:%s.pdb", symbols_name);
+		}
+		script += "\r\n";
 		if (_write_text(dir.path_join("build.bat"), script) != OK) {
 			r_error = "Can't write the generated code.";
 			return ERR_FILE_CANT_WRITE;
@@ -1156,7 +1195,10 @@ Error HENativeCompiler::build(const Options &p_options, String &r_error) const {
 			return _build_web(program, arguments, dir, files, threads, output, r_error);
 		}
 		arguments.push_back("-shared");
-		arguments.push_back("-s");
+		if (with_symbols && windows) {
+			built = symbols_name + ".dll";
+			arguments.push_back("-g");
+		}
 		if (zig && (p_options.platform == "linux" || p_options.platform == "android")) {
 			// The library needs nothing from the system, only what the processor doesn't have.
 			arguments.push_back("-nostdlib");
@@ -1175,18 +1217,38 @@ Error HENativeCompiler::build(const Options &p_options, String &r_error) const {
 			arguments.push_back("-Wl,-soname," + output.get_file());
 			arguments.push_back("-Wl,-z,max-page-size=16384");
 		}
-		arguments.push_back("-o");
-		arguments.push_back(dir.path_join("library.dll"));
+		if (with_symbols && !windows) {
+			arguments.push_back("-Wl,--build-id=0x" + id);
+		}
 		for (const String &file : files) {
 			arguments.push_back(dir.path_join(file));
 		}
+		if (with_symbols && !windows) {
+			// The same code twice, since not every compiler comes with a tool to take them out.
+			symbols_arguments = arguments;
+			symbols_arguments.push_back("-g");
+			symbols_arguments.push_back("-o");
+			symbols_arguments.push_back(dir.path_join("library.symbols"));
+		}
+		if (!with_symbols || !windows) {
+			arguments.push_back("-s");
+		}
+		arguments.push_back("-o");
+		arguments.push_back(dir.path_join(built));
 	}
 	err = OS::get_singleton()->execute(program, arguments, &log, &exit_code, true);
+	if (err == OK && exit_code == 0 && !symbols_arguments.is_empty()) {
+		err = OS::get_singleton()->execute(program, symbols_arguments, &log, &exit_code, true);
+	}
+	if (err == OK && exit_code == 0 && built != "library.dll") {
+		DirAccess::rename_absolute(dir.path_join(built), dir.path_join("library.dll"));
+		DirAccess::rename_absolute(dir.path_join(symbols_name + ".pdb"), dir.path_join("library.symbols"));
+	}
 	if (err != OK || exit_code != 0 || !FileAccess::exists(dir.path_join("library.dll"))) {
 		r_error = vformat("The C compiler failed (%s).\n%s", compiler, log.strip_edges().left(4000));
 		return ERR_COMPILATION_FAILED;
 	}
-	return _finish_build(dir, output, r_error);
+	return _finish_build(dir, output, r_error, symbols_path);
 }
 
 Error HENativeCompiler::compile_scripts(const PackedStringArray &p_scripts, bool p_release, const Options &p_options, Dictionary &r_result, String &r_error) {
@@ -1201,6 +1263,7 @@ Error HENativeCompiler::compile_scripts(const PackedStringArray &p_scripts, bool
 	request->set_value("request", "compiler", p_options.compiler);
 	request->set_value("request", "only_native", p_options.only_native);
 	request->set_value("request", "lines", p_options.lines);
+	request->set_value("request", "symbols", p_options.symbols);
 	request->set_value("request", "built_in_scripts", p_options.built_in_scripts);
 	if (request->save(request_path) != OK) {
 		r_error = TTR("Can't write the compilation request.");
@@ -1512,6 +1575,7 @@ int HENativeCompiler::run_request(const String &p_path) {
 	LocalVector<Ref<GDScript>> loaded;
 	PackedStringArray script_errors;
 	if (!sources.is_empty()) {
+		compiler.symbols = request->get_value("request", "symbols", false);
 		compiler.begin(sources, request->get_value("request", "release", true), only_native, request->get_value("request", "lines", false));
 		for (const String &script : scripts) {
 			Ref<GDScript> resource = ResourceLoader::load(script);
@@ -1558,6 +1622,7 @@ int HENativeCompiler::run_request(const String &p_path) {
 			target.compiler = request->get_value("request", "compiler", String());
 			target.platform = options.platform;
 			target.architecture = architecture;
+			target.symbols = compiler.symbols;
 			target.output = get_library_path(options, architecture);
 			err = compiler.build(target, error);
 		}

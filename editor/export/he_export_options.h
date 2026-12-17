@@ -45,6 +45,7 @@ public:
 	static constexpr const char *ENV_NATIVE = "GODOT_HE_NATIVE";
 	static constexpr const char *ENV_ONLY_NATIVE = "GODOT_HE_ONLY_NATIVE";
 	static constexpr const char *ENV_NATIVE_LINES = "GODOT_HE_NATIVE_LINES";
+	static constexpr const char *ENV_NATIVE_SYMBOLS = "GODOT_HE_NATIVE_SYMBOLS";
 	static constexpr const char *ENV_KEY = "GODOT_HE_PROTECTION_KEY";
 
 	static bool is_protection_supported(const Ref<EditorExportPreset> &p_preset);
@@ -62,6 +63,10 @@ public:
 	// Keeps track of the lines of the scripts in release exports, so crash reports have them.
 	static bool is_native_lines_enabled(const Ref<EditorExportPreset> &p_preset);
 	static void set_native_lines_enabled(const Ref<EditorExportPreset> &p_preset, bool p_enabled);
+
+	// Writes the files that native debuggers and profilers need, outside of the export.
+	static bool is_native_symbols_enabled(const Ref<EditorExportPreset> &p_preset);
+	static void set_native_symbols_enabled(const Ref<EditorExportPreset> &p_preset, bool p_enabled);
 
 	// Hexadecimal. Created the first time it is needed.
 	static String get_key(const Ref<EditorExportPreset> &p_preset);

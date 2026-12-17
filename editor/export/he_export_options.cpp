@@ -139,6 +139,21 @@ void HEExportOptions::set_native_lines_enabled(const Ref<EditorExportPreset> &p_
 	_set(p_preset, "native_lines", p_enabled);
 }
 
+bool HEExportOptions::is_native_symbols_enabled(const Ref<EditorExportPreset> &p_preset) {
+	if (!is_native_enabled(p_preset)) {
+		return false;
+	}
+	const String from_env = OS::get_singleton()->get_environment(ENV_NATIVE_SYMBOLS);
+	if (!from_env.is_empty()) {
+		return from_env == "1";
+	}
+	return _get(p_preset, "native_symbols", false);
+}
+
+void HEExportOptions::set_native_symbols_enabled(const Ref<EditorExportPreset> &p_preset, bool p_enabled) {
+	_set(p_preset, "native_symbols", p_enabled);
+}
+
 bool HEExportOptions::is_key_valid(const String &p_key) {
 	return p_key.length() == HEPackProtection::KEY_SIZE * 2 && p_key.is_valid_hex_number(false);
 }

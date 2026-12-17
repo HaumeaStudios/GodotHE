@@ -305,6 +305,7 @@ Error HENativeExportPlugin::_compile(const PackedStringArray &p_scripts) {
 	options.output = library_path;
 	options.only_native = only_native;
 	options.lines = lines;
+	options.symbols = HEExportOptions::is_native_symbols_enabled(get_export_preset()) && HENativeCompiler::has_symbols(platform_name);
 	for (const KeyValue<String, PackedStringArray> &E : built_in_scripts) {
 		options.built_in_scripts.append_array(E.value);
 	}
@@ -365,6 +366,10 @@ Error HENativeExportPlugin::_compile(const PackedStringArray &p_scripts) {
 	add_file(HEGDScriptNative::MANIFEST_PATH, manifest->encode_to_text().to_utf8_buffer(), false);
 
 	print_line(vformat("Native scripts: %d functions.", int(result.get("functions", 0))));
+	if (options.symbols) {
+		const String symbols_path = ProjectSettings::get_singleton()->globalize_path(HENativeCompiler::get_symbols_path(options, result.get("id", String())));
+		_add_message(EditorExportPlatform::EXPORT_MESSAGE_INFO, vformat(TTR("The symbols of this build are in \"%s\". Keep a copy of them, and don't publish them."), symbols_path));
+	}
 	return OK;
 }
 

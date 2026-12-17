@@ -80,6 +80,7 @@ class GDScriptByteCodeGenerator : public GDScriptCodeGenerator {
 
 	Vector<int> opcodes;
 	LocalVector<HEGDScriptNative::Operator> he_operators;
+	LocalVector<HEGDScriptNative::Line> he_lines;
 	List<RBMap<StringName, int>> stack_id_stack;
 	RBMap<StringName, int> stack_identifiers;
 	List<int> stack_identifiers_counts;

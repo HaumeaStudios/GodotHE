@@ -158,6 +158,12 @@ public:
 		uint8_t right = 0;
 	};
 
+	// Release byte-code doesn't have them.
+	struct Line {
+		int ip = 0;
+		int line = 0;
+	};
+
 	enum Operand {
 		OPERAND_LITERAL,
 		OPERAND_ADDRESS,
@@ -204,6 +210,7 @@ public:
 		LocalVector<Instruction> instructions;
 		LocalVector<uint8_t> operands; // An `Operand` for every position of the byte-code.
 		LocalVector<Operator> operators;
+		LocalVector<Line> lines;
 		uint64_t hash[2] = {};
 	};
 
@@ -242,7 +249,7 @@ public:
 	static bool decode(const GDScriptFunction *p_function, const LocalVector<Operator> &p_operators, Code &r_code);
 
 	// Called for every function when its byte-code is ready.
-	static void function_compiled(GDScriptFunction *p_function, const LocalVector<Operator> &p_operators);
+	static void function_compiled(GDScriptFunction *p_function, const LocalVector<Operator> &p_operators, const LocalVector<Line> &p_lines);
 
 #ifndef TOOLS_ENABLED
 	static void load_exported_library();
