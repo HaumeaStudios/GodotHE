@@ -76,7 +76,7 @@ bool HEExportOptions::is_protection_enabled(const Ref<EditorExportPreset> &p_pre
 	if (!from_env.is_empty()) {
 		return from_env == "1";
 	}
-	return _get(p_preset, "protect", false);
+	return _get(p_preset, "protect", true);
 }
 
 void HEExportOptions::set_protection_enabled(const Ref<EditorExportPreset> &p_preset, bool p_enabled) {

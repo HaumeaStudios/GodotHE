@@ -369,7 +369,7 @@ Error EditorExportPlatformPC::prepare_template(const Ref<EditorExportPreset> &p_
 		if (err != OK) {
 			// Never ship an executable which can't read its own pack, or one that looks protected and is not.
 			da->remove(p_path);
-			add_message(EXPORT_MESSAGE_ERROR, TTR("Protection"), err == ERR_FILE_UNRECOGNIZED ? TTR("Protected exports need a Godot HE export template. This one is from another engine.") : TTR("Failed to write the protection key in the exported executable."));
+			add_message(EXPORT_MESSAGE_ERROR, TTR("Protection"), err == ERR_FILE_UNRECOGNIZED ? TTR("Protected exports need a Godot HE export template, and this one is from another engine. Use one of Godot HE, or turn off \"Protect Exported Game\" in the Godot HE tab of the preset.") : TTR("Failed to write the protection key in the exported executable."));
 			return err;
 		}
 	}
