@@ -1187,6 +1187,7 @@ void EditorSettings::_load_defaults(Ref<ConfigFile> p_extra_config) {
 
 	/* Godot HE Native Scripts */
 	EDITOR_SETTING(Variant::STRING, PROPERTY_HINT_GLOBAL_FILE, "export/he_native/compiler", "", "")
+	EDITOR_SETTING(Variant::BOOL, PROPERTY_HINT_NONE, "export/he_native/use_installed_compiler", false, "")
 
 	/* Godot HE MCP Server */
 	EDITOR_SETTING_BASIC(Variant::BOOL, PROPERTY_HINT_NONE, "network/he_mcp/enabled", false, "")

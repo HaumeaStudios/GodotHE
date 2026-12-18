@@ -53,17 +53,15 @@
 #include "core/variant/variant_parser.h"
 #include "editor/editor_node.h"
 #include "editor/gui/progress_dialog.h"
+#include "editor/settings/editor_settings.h"
 
 using F = GDScriptFunction;
 
 static constexpr int MAX_FILE_SIZE = 400000; // Characters.
-// MSVC needs too long for the ones over this size, or crashes, if the functions of the prelude are inlined in them.
-// Exports take longer to get faster code.
+// Compilers need too long for the ones over this size, or crashes, if the functions of the prelude are inlined in them.
 static constexpr int LARGE_FUNCTION_SIZE = 30000;
-static constexpr int LARGE_FUNCTION_SIZE_TO_RUN = 5000;
-static const char *MSVC_FLAGS = "/nologo /c /MP /O2 /Oi /GS- /Gy /fp:precise /W1 /TC";
-static const char *MSVC_FLAGS_NOT_INLINED = "/nologo /c /MP /O2 /Ob0 /Oi /GS- /Gy /fp:precise /W1 /TC";
-static const char *MSVC_FLAGS_UNOPTIMIZED = "/nologo /c /MP /Od /GS- /Gy /fp:precise /W1 /TC";
+static constexpr int LARGE_FUNCTION_SIZE_MSVC = 5000; // To run the project, since exports can take longer to get faster code.
+static constexpr int BLOCK_SIZE = 150000; // Of scripts that are built again together when one changes.
 static const char *PROGRESS_PREFIX = "HE_NATIVE_PROGRESS ";
 
 static String _pointer(int p_address) {
@@ -308,7 +306,11 @@ String HENativeCompiler::_get_prelude() {
 #define EXPORT __declspec(dllexport)
 #pragma warning(disable: 4102 4146)
 #else
+#ifdef LARGE
+#define INLINE static __attribute__((noinline, unused))
+#else
 #define INLINE static inline __attribute__((always_inline, unused))
+#endif
 #ifdef _WIN32
 #define EXPORT __declspec(dllexport)
 #else
@@ -871,18 +873,23 @@ String HENativeCompiler::_get_id() const {
 	return text.md5_text();
 }
 
-Error HENativeCompiler::_write_sources(const String &p_dir, bool p_msvc, const String &p_objects_dir, LocalVector<Unit> &r_units) const {
+Error HENativeCompiler::_write_sources(const String &p_dir, const String &p_tool_id, bool p_incremental, int p_large_size, LocalVector<Unit> &r_units) const {
 	const String prelude = _get_prelude();
 	Error err = _write_text(p_dir.path_join("prelude.h"), prelude);
 	if (err != OK) {
 		return err;
 	}
 
-	// With a folder for objects, a change in a script must only change its own files.
+	// To use the other files again when a script changes, the file of each one can't depend on the rest.
+	int64_t total_size = 0;
+	for (const Compiled &function : compiled) {
+		total_size += function.source.length();
+	}
+	const uint32_t blocks = Math::next_power_of_2(uint32_t(total_size / BLOCK_SIZE + 1));
 	HashMap<String, LocalVector<uint32_t>> groups;
 	for (uint32_t i = 0; i < compiled.size(); i++) {
-		const bool large = p_msvc && compiled[i].source.length() > (p_objects_dir.is_empty() ? LARGE_FUNCTION_SIZE : LARGE_FUNCTION_SIZE_TO_RUN);
-		groups[String(large ? "large " : "small ") + (p_objects_dir.is_empty() ? String() : compiled[i].path)].push_back(i);
+		const bool large = compiled[i].source.length() > p_large_size;
+		groups[String(large ? "large " : "small ") + (p_incremental ? itos(compiled[i].path.hash() & (blocks - 1)) : String())].push_back(i);
 	}
 
 	// The slowest ones first, so that none of them is left alone at the end.
@@ -907,7 +914,7 @@ Error HENativeCompiler::_write_sources(const String &p_dir, bool p_msvc, const S
 					next++;
 				}
 				const String text = source.as_string();
-				unit.name = p_objects_dir.is_empty() ? vformat("scripts_%d", r_units.size()) : (String(MSVC_FLAGS) + prelude + text).md5_text();
+				unit.name = p_incremental ? (p_tool_id + prelude + text).md5_text() : vformat("scripts_%d", r_units.size());
 				err = _write_text(p_dir.path_join(unit.name + ".c"), text);
 				if (err != OK) {
 					return err;
@@ -937,6 +944,7 @@ Error HENativeCompiler::_write_library(const String &p_dir, const LocalVector<Un
 
 	StringBuilder library;
 	library += "#include \"prelude.h\"\n#ifdef _MSC_VER\nint _fltused=0;\n#endif\nHIDDEN Host host;\n";
+	library += "#ifdef NO_RUNTIME\nint __stdcall DllMainCRTStartup(void *a,uint32_t b,void *c){(void)a;(void)b;(void)c;return 1;}\n#endif\n";
 	library += declarations.as_string();
 	library += "static const LibraryFunction functions[]={\n";
 	library += functions.as_string();
@@ -1023,21 +1031,52 @@ String HENativeCompiler::get_library_path(const Options &p_options, const String
 	return p_options.architecture.contains_char(',') ? p_options.output.get_base_dir().path_join(p_architecture).path_join(p_options.output.get_file()) : p_options.output;
 }
 
-String HENativeCompiler::require_compiler(const String &p_compiler, const String &p_platform, const String &p_architectures, String &r_error) {
-	if (!p_compiler.is_empty()) {
-		return p_compiler;
-	}
-	bool found = true;
+static bool _can_build(const String &p_compiler, const String &p_platform, const String &p_architecture) {
+	return p_compiler.get_file() != "vcvarsall.bat" || (p_platform == "windows" && p_architecture != "x86_32");
+}
+
+Error HENativeCompiler::require_compiler(const String &p_platform, const String &p_architectures, bool p_to_run, String &r_compiler, String &r_error) {
+	r_compiler = EDITOR_GET("export/he_native/compiler");
+	const String zig = _find_zig();
+	const String first = p_architectures.get_slicec(',', 0);
+	const String installed = _find_installed_compiler(p_platform, first);
+	bool can_use_installed = true;
+	bool can_use_chosen = !r_compiler.is_empty();
 	for (const String &architecture : p_architectures.split(",")) {
-		found = found && !find_compiler(p_platform, architecture).is_empty();
+		can_use_installed = can_use_installed && !_find_installed_compiler(p_platform, architecture).is_empty();
+		can_use_chosen = can_use_chosen && _can_build(r_compiler, p_platform, architecture);
 	}
-	if (!found && HENativeToolchain::install(r_error) != OK) {
-		return String();
+	if (can_use_chosen) {
+		return OK;
 	}
-	return find_compiler(p_platform, p_architectures.get_slicec(',', 0));
+	if (can_use_installed && EDITOR_GET("export/he_native/use_installed_compiler")) {
+		r_compiler = installed;
+		return OK;
+	}
+	if (zig.is_empty()) {
+		const Error err = HENativeToolchain::request(p_to_run, can_use_installed, r_error);
+		if (err != OK) {
+			return err;
+		}
+	}
+	r_compiler = zig.is_empty() ? HENativeToolchain::get_path() : zig;
+	if (r_compiler.is_empty()) {
+		r_compiler = installed;
+	}
+	return OK;
 }
 
 String HENativeCompiler::find_compiler(const String &p_platform, const String &p_architecture) {
+	const String zig = _find_zig();
+	return zig.is_empty() ? _find_installed_compiler(p_platform, p_architecture) : zig;
+}
+
+String HENativeCompiler::_find_zig() {
+	const String path = HENativeToolchain::get_path();
+	return path.is_empty() && _is_in_path("zig") ? String("zig") : path;
+}
+
+String HENativeCompiler::_find_installed_compiler(const String &p_platform, const String &p_architecture) {
 #ifdef WINDOWS_ENABLED
 	if (p_platform == "windows" && p_architecture != "x86_32") {
 		const String vswhere = OS::get_singleton()->get_environment("ProgramFiles(x86)").replace_char('\\', '/').path_join("Microsoft Visual Studio/Installer/vswhere.exe");
@@ -1058,13 +1097,6 @@ String HENativeCompiler::find_compiler(const String &p_platform, const String &p
 		}
 	}
 #endif
-	const String installed = HENativeToolchain::get_path();
-	if (!installed.is_empty()) {
-		return installed;
-	}
-	if (_is_in_path("zig")) {
-		return "zig";
-	}
 	if (p_platform == get_host_platform() && (p_architecture == get_host_architecture() || p_platform == "macos")) {
 		for (const char *name : { "clang", "gcc", "cc" }) {
 			if (_is_in_path(name)) {
@@ -1099,153 +1131,284 @@ static Error _finish_build(const String &p_dir, const String &p_output, String &
 	return err;
 }
 
-struct HEWebTask {
-	String program;
-	String file;
-	List<String> arguments;
-	String log;
-	bool failed = false;
-
-	static void run(void *p_tasks, uint32_t p_index) {
-		HEWebTask &task = static_cast<HEWebTask *>(p_tasks)[p_index];
-		int exit_code = -1;
-		task.failed = OS::get_singleton()->execute(task.program, task.arguments, &task.log, &exit_code, true) != OK || exit_code != 0;
-	}
-};
-
-// A side module of Emscripten, which is what its linker makes too.
-static Error _build_web(const String &p_zig, const List<String> &p_arguments, const String &p_dir, const Vector<String> &p_files, bool p_threads, const String &p_output, String &r_error) {
-	LocalVector<HEWebTask> tasks;
-	for (const String &file : p_files) {
-		HEWebTask task;
-		task.program = p_zig;
-		task.file = p_dir.path_join(file);
-		task.arguments = p_arguments;
-		if (p_threads) {
-			task.arguments.push_back("-matomics");
-			task.arguments.push_back("-mbulk-memory");
-		}
-		task.arguments.push_back("-c");
-		task.arguments.push_back(task.file);
-		task.arguments.push_back("-o");
-		task.arguments.push_back(task.file.get_basename() + ".o");
-		tasks.push_back(task);
-	}
-	const WorkerThreadPool::GroupID group = WorkerThreadPool::get_singleton()->add_native_group_task(&HEWebTask::run, tasks.ptr(), tasks.size(), -1, true, "HENativeCompiler");
-	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group);
-
-	List<String> arguments;
-	for (const char *argument : { "wasm-ld", "-shared", "--experimental-pic", "-s" }) {
-		arguments.push_back(argument);
-	}
-	arguments.push_back(String("--export=") + HEGDScriptNative::LIBRARY_SYMBOL);
-	if (p_threads) {
-		arguments.push_back("--shared-memory");
-		arguments.push_back("--export=_emscripten_tls_init");
-	}
-	arguments.push_back("-o");
-	arguments.push_back(p_dir.path_join("library.dll"));
-	for (const HEWebTask &task : tasks) {
-		if (task.failed) {
-			r_error = vformat("The C compiler failed (%s).\n%s", p_zig, task.log.strip_edges().left(4000));
-			return ERR_COMPILATION_FAILED;
-		}
-		arguments.push_back(task.file.get_basename() + ".o");
-	}
-	String log;
-	int exit_code = -1;
-	if (OS::get_singleton()->execute(p_zig, arguments, &log, &exit_code, true) != OK || exit_code != 0) {
-		r_error = vformat("The linker failed (%s).\n%s", p_zig, log.strip_edges().left(4000));
-		return ERR_COMPILATION_FAILED;
-	}
-	return _finish_build(p_dir, p_output, r_error);
-}
-
 struct HEBuildProcess {
 	String program;
 	List<String> arguments;
+	String object; // Removed if it fails.
 	String log;
-	int exit_code = -1;
-	SafeFlag finished;
+	bool failed = false;
 
-	static void run(void *p_process) {
-		HEBuildProcess &process = *static_cast<HEBuildProcess *>(p_process);
-		if (OS::get_singleton()->execute(process.program, process.arguments, &process.log, &process.exit_code, true) != OK) {
-			process.exit_code = -1;
+	void run() {
+		int exit_code = -1;
+		failed = OS::get_singleton()->execute(program, arguments, &log, &exit_code, true) != OK || exit_code != 0;
+		if (failed && !object.is_empty() && FileAccess::exists(object)) {
+			DirAccess::remove_absolute(object);
 		}
-		process.finished.set();
+	}
+
+	static void run_one(void *p_processes, uint32_t p_index) {
+		static_cast<HEBuildProcess *>(p_processes)[p_index].run();
+	}
+};
+
+// Turns the generated files into objects with the same name, and those into `library.dll`.
+struct HEBuildTool {
+	String dir;
+	bool symbols = false;
+	String log; // Of what failed.
+
+	virtual String get_id() const = 0; // Objects are only used again with the same one.
+	virtual Error prepare() { return OK; }
+	// The last one is without optimizations.
+	virtual int get_variant_count() const = 0;
+	// Files without an object at the end are the ones that failed.
+	virtual void compile(const Vector<String> &p_files, int p_variant) = 0;
+	// Also compiles `library.c`.
+	virtual bool link(const Vector<String> &p_files) = 0;
+	virtual ~HEBuildTool() {}
+};
+
+struct HEToolMSVC : public HEBuildTool {
+	static constexpr const char *FLAGS[] = {
+		"/nologo /c /MP /O2 /Oi /GS- /Gy /fp:precise /W1 /TC",
+		"/nologo /c /MP /O2 /Ob0 /Oi /GS- /Gy /fp:precise /W1 /TC",
+		"/nologo /c /MP /Od /GS- /Gy /fp:precise /W1 /TC",
+	};
+
+	String environment_script;
+	String target;
+	String symbols_name;
+
+	bool run_script(const String &p_name, const String &p_text, bool p_unicode = false) {
+		const String path = dir.path_join(p_name);
+		if (_write_text(path, "@echo off\r\ncd /d \"%~dp0\"\r\n" + p_text) != OK) {
+			return false;
+		}
+		HEBuildProcess process;
+		process.program = "cmd.exe";
+		process.arguments.push_back("/d");
+		if (p_unicode) {
+			process.arguments.push_back("/u");
+		}
+		process.arguments.push_back("/c");
+		process.arguments.push_back(path.replace_char('/', '\\'));
+		process.run();
+		if (process.failed) {
+			log += process.log;
+		}
+		return !process.failed;
+	}
+
+	virtual String get_id() const override { return environment_script + target + FLAGS[0]; }
+
+	virtual Error prepare() override {
+		// It is slow, so only once.
+		if (!run_script("environment.bat", vformat("set VSCMD_SKIP_SENDTELEMETRY=1\r\ncall \"%s\" %s >nul\r\nif errorlevel 1 exit /b 1\r\nset >environment.txt\r\n", environment_script.replace_char('/', '\\'), target), true)) {
+			return ERR_CANT_OPEN;
+		}
+		const Vector<uint8_t> data = FileAccess::get_file_as_bytes(dir.path_join("environment.txt"));
+		const String text = String::utf16(reinterpret_cast<const char16_t *>(data.ptr()), data.size() / 2);
+		for (const String &line : text.split("\n", false)) {
+			const int separator = line.find_char('=');
+			if (separator > 0) {
+				OS::get_singleton()->set_environment(line.left(separator), line.substr(separator + 1).trim_suffix("\r"));
+			}
+		}
+		return OK;
+	}
+
+	virtual int get_variant_count() const override { return std_size(FLAGS); }
+
+	virtual void compile(const Vector<String> &p_files, int p_variant) override {
+		// Command lines have a limit of characters.
+		if (_write_text(dir.path_join("files.rsp"), String(".c\r\n").join(p_files) + ".c\r\n") == OK) {
+			run_script("compile.bat", vformat("cl %s %s @files.rsp\r\n", FLAGS[p_variant], symbols ? "/Z7" : ""));
+		}
+	}
+
+	virtual bool link(const Vector<String> &p_files) override {
+		String script = vformat("cl %s library.c\r\nif errorlevel 1 exit /b 1\r\n", FLAGS[0]);
+		script += "link /nologo /DLL /NOENTRY /NODEFAULTLIB /OPT:REF /OPT:ICF /Brepro /OUT:library.dll library.obj chkstk.obj @objects.rsp";
+		if (symbols) {
+			script += vformat(" /DEBUG:FULL /PDB:library.symbols /PDBALTPATH:%s.pdb", symbols_name);
+		}
+		return _write_text(dir.path_join("objects.rsp"), String(".obj\r\n").join(p_files) + ".obj\r\n") == OK && run_script("link.bat", script + "\r\n");
+	}
+};
+
+// Zig, Clang and GCC.
+struct HEToolClang : public HEBuildTool {
+	static constexpr const char *FLAGS[] = { "-O2", "-O0" };
+
+	String program;
+	List<String> target_arguments;
+	List<String> compile_arguments;
+	List<String> link_arguments;
+	String built; // The linker chooses the name of the symbols with the one of the library.
+	bool windows = false;
+	bool web = false;
+	bool web_threads = false;
+
+	static void _append(List<String> &r_list, const List<String> &p_arguments) {
+		for (const String &argument : p_arguments) {
+			r_list.push_back(argument);
+		}
+	}
+
+	virtual String get_id() const override {
+		String id = program + FLAGS[0];
+		List<String> arguments(target_arguments);
+		_append(arguments, compile_arguments);
+		for (const String &argument : arguments) {
+			id += " " + argument;
+		}
+		return id;
+	}
+
+	virtual Error prepare() override {
+		// Zig keeps a copy of everything that it builds.
+		OS::get_singleton()->set_environment("ZIG_LOCAL_CACHE_DIR", dir.path_join("cache"));
+		return OK;
+	}
+
+	virtual int get_variant_count() const override { return std_size(FLAGS); }
+
+	virtual void compile(const Vector<String> &p_files, int p_variant) override {
+		LocalVector<HEBuildProcess> processes;
+		for (const String &file : p_files) {
+			HEBuildProcess process;
+			process.program = program;
+			process.object = dir.path_join(file + ".obj");
+			process.arguments = target_arguments;
+			_append(process.arguments, compile_arguments);
+			process.arguments.push_back(FLAGS[p_variant]);
+			if (symbols) {
+				process.arguments.push_back("-g");
+			}
+			process.arguments.push_back("-c");
+			process.arguments.push_back(dir.path_join(file + ".c"));
+			process.arguments.push_back("-o");
+			process.arguments.push_back(process.object);
+			processes.push_back(process);
+		}
+		const WorkerThreadPool::GroupID group = WorkerThreadPool::get_singleton()->add_native_group_task(&HEBuildProcess::run_one, processes.ptr(), processes.size(), -1, true, "HENativeCompiler");
+		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group);
+		for (const HEBuildProcess &process : processes) {
+			if (process.failed) {
+				log += process.log;
+			}
+		}
+	}
+
+	bool link_objects(const String &p_output, const List<String> &p_arguments) {
+		HEBuildProcess process;
+		process.program = program;
+		if (!web) {
+			process.arguments = target_arguments;
+		}
+		_append(process.arguments, link_arguments);
+		_append(process.arguments, p_arguments);
+		process.arguments.push_back("-o");
+		process.arguments.push_back(dir.path_join(p_output));
+		process.arguments.push_back("@" + dir.path_join("objects.rsp"));
+		process.run();
+		if (process.failed) {
+			log += process.log;
+		}
+		return !process.failed;
+	}
+
+	virtual bool link(const Vector<String> &p_files) override {
+		Vector<String> own_files = { "library" };
+		if (web_threads) {
+			// Emscripten calls it in every thread. Zero means that the module has no data of its own for each one.
+			if (_write_text(dir.path_join("threads.c"), "__attribute__((visibility(\"default\"))) void *_emscripten_tls_init(void) {\n\treturn 0;\n}\n") != OK) {
+				return false;
+			}
+			own_files.push_back("threads");
+		}
+		compile(own_files, 0);
+
+		// Command lines have a limit of characters.
+		String objects;
+		for (const Vector<String> &files : { own_files, p_files }) {
+			for (const String &file : files) {
+				objects += "\"" + dir.path_join(file + ".obj") + "\"\n";
+			}
+		}
+		if (_write_text(dir.path_join("objects.rsp"), objects) != OK) {
+			return false;
+		}
+
+		if (symbols && windows) {
+			return link_objects(built + ".dll", { "-g" }) &&
+					DirAccess::rename_absolute(dir.path_join(built + ".dll"), dir.path_join("library.dll")) == OK &&
+					DirAccess::rename_absolute(dir.path_join(built + ".pdb"), dir.path_join("library.symbols")) == OK;
+		}
+		// Twice, since not every compiler comes with a tool to take the symbols out.
+		return link_objects("library.dll", { "-s" }) && (!symbols || link_objects("library.symbols", { "-g" }));
 	}
 };
 
 static bool _has_object(const String &p_dir, const String &p_name) {
-	// The compiler leaves an empty one when it crashes.
+	// MSVC leaves an empty one when it crashes.
 	Ref<FileAccess> file = FileAccess::open(p_dir.path_join(p_name + ".obj"), FileAccess::READ);
 	return file.is_valid() && file->get_length() > 0;
 }
 
-Error HENativeCompiler::_build_msvc(const Options &p_options, const String &p_compiler, const String &p_dir, const String &p_symbols_name, LocalVector<Unit> &p_units, String &r_error) {
-	const String target = p_options.architecture == "arm64" ? "arm64" : "x64";
-	const String host = get_host_architecture() == "arm64" ? "arm64" : "x64";
-	const String objects_dir = p_options.objects_dir.is_empty() ? String() : ProjectSettings::get_singleton()->globalize_path(p_options.objects_dir);
+struct HECompileThread {
+	HEBuildTool *tool = nullptr;
+	Vector<String> files;
+	int variant = 0;
+	SafeFlag finished;
 
+	static void run(void *p_data) {
+		HECompileThread &data = *static_cast<HECompileThread *>(p_data);
+		data.tool->compile(data.files, data.variant);
+		data.finished.set();
+	}
+};
+
+Error HENativeCompiler::_build_units(HEBuildTool &p_tool, const String &p_objects_dir, bool p_only_native, LocalVector<Unit> &p_units, String &r_error) {
+	const String &dir = p_tool.dir;
 	int64_t total_size = 0;
 	int64_t ready_size = 0;
 	LocalVector<Unit *> pending;
 	for (Unit &unit : p_units) {
 		total_size += unit.size;
-		if (!objects_dir.is_empty() && _has_object(objects_dir, unit.name) && DirAccess::copy_absolute(objects_dir.path_join(unit.name + ".obj"), p_dir.path_join(unit.name + ".obj")) == OK) {
+		if (!p_objects_dir.is_empty() && _has_object(p_objects_dir, unit.name) && DirAccess::copy_absolute(p_objects_dir.path_join(unit.name + ".obj"), dir.path_join(unit.name + ".obj")) == OK) {
 			ready_size += unit.size;
 		} else {
 			pending.push_back(&unit);
 		}
 	}
 
-	String log;
-	const auto run = [&](const String &p_flags, bool p_link) -> Error {
-		// Command lines have a limit of characters.
-		String files;
-		for (const Unit *unit : pending) {
-			files += unit->name + ".c\r\n";
-		}
-		String objects = "library.obj\r\nchkstk.obj\r\n";
-		for (const Unit &unit : p_units) {
-			if (!unit.failed) {
-				objects += unit.name + ".obj\r\n";
-			}
-		}
-		String script = "@echo off\r\nset VSCMD_SKIP_SENDTELEMETRY=1\r\ncd /d \"%~dp0\"\r\n";
-		script += vformat("call \"%s\" %s >nul\r\nif errorlevel 1 exit /b 1\r\n", p_compiler.replace_char('/', '\\'), target == host ? target : host + "_" + target);
-		if (!pending.is_empty()) {
-			script += vformat("cl %s %s @files.rsp\r\nif errorlevel 1 exit /b 1\r\n", p_flags, p_options.symbols ? "/Z7" : "");
-		}
-		if (p_link) {
-			script += vformat("cl %s library.c\r\nif errorlevel 1 exit /b 1\r\n", MSVC_FLAGS);
-			script += "link /nologo /DLL /NOENTRY /NODEFAULTLIB /OPT:REF /OPT:ICF /Brepro /OUT:library.dll @objects.rsp";
-			if (p_options.symbols) {
-				script += vformat(" /DEBUG:FULL /PDB:library.symbols /PDBALTPATH:%s.pdb", p_symbols_name);
-			}
-			script += "\r\n";
-		}
-		if (_write_text(p_dir.path_join("build.bat"), script) != OK || _write_text(p_dir.path_join("files.rsp"), files) != OK || _write_text(p_dir.path_join("objects.rsp"), objects) != OK) {
-			r_error = "Can't write the generated code.";
-			return ERR_FILE_CANT_WRITE;
-		}
+	const auto fail = [&]() -> Error {
+		r_error = "The C compiler failed.\n" + p_tool.log.strip_edges().left(4000);
+		return ERR_COMPILATION_FAILED;
+	};
+	if (p_tool.prepare() != OK) {
+		return fail();
+	}
 
-		HEBuildProcess process;
-		process.program = "cmd.exe";
-		process.arguments.push_back("/d");
-		process.arguments.push_back("/c");
-		process.arguments.push_back(p_dir.path_join("build.bat").replace_char('/', '\\'));
+	// The compiler can crash while it optimizes some functions.
+	for (int variant = 0; variant < p_tool.get_variant_count() && !pending.is_empty(); variant++) {
+		HECompileThread data;
+		data.tool = &p_tool;
+		data.variant = variant;
+		for (const Unit *unit : pending) {
+			data.files.push_back(unit->name);
+		}
 		Thread thread;
-		thread.start(&HEBuildProcess::run, &process);
+		thread.start(&HECompileThread::run, &data);
 		HashSet<const Unit *> done;
 		int64_t done_size = ready_size;
 		_print_progress(done_size, total_size);
-		while (!process.finished.is_set()) {
-			OS::get_singleton()->delay_usec(200000);
+		while (!data.finished.is_set()) {
+			OS::get_singleton()->delay_usec(100000);
 			const int64_t last_size = done_size;
 			for (const Unit *unit : pending) {
-				if (!done.has(unit) && _has_object(p_dir, unit->name)) {
+				if (!done.has(unit) && _has_object(dir, unit->name)) {
 					done.insert(unit);
 					done_size += unit->size;
 				}
@@ -1255,74 +1418,55 @@ Error HENativeCompiler::_build_msvc(const Options &p_options, const String &p_co
 			}
 		}
 		thread.wait_to_finish();
-		log += process.log;
 
+		const bool optimized = variant + 1 < p_tool.get_variant_count();
 		LocalVector<Unit *> missing;
 		for (Unit *unit : pending) {
-			if (_has_object(p_dir, unit->name)) {
-				ready_size += unit->size;
-				// Without optimizations it isn't worth keeping.
-				if (!objects_dir.is_empty() && p_flags == MSVC_FLAGS) {
-					DirAccess::copy_absolute(p_dir.path_join(unit->name + ".obj"), objects_dir.path_join(unit->name + ".obj"));
-				}
-			} else {
+			if (!_has_object(dir, unit->name)) {
 				missing.push_back(unit);
+				continue;
+			}
+			ready_size += unit->size;
+			if (!optimized) {
+				statistics.unoptimized_functions += unit->functions.size();
+			}
+			if (!p_objects_dir.is_empty() && optimized) {
+				DirAccess::copy_absolute(dir.path_join(unit->name + ".obj"), p_objects_dir.path_join(unit->name + ".obj"));
 			}
 		}
 		pending = missing;
-		return OK;
-	};
-
-	Error err = run(MSVC_FLAGS, true);
-	if (err != OK) {
-		return err;
 	}
+
 	if (!pending.is_empty()) {
-		// The compiler can crash while it optimizes some functions.
-		err = run(MSVC_FLAGS_NOT_INLINED, false);
-		if (err == OK && !pending.is_empty()) {
-			for (const Unit *unit : pending) {
-				statistics.unoptimized_functions += unit->functions.size();
-			}
-			err = run(MSVC_FLAGS_UNOPTIMIZED, false);
-		}
-		if (err != OK) {
-			return err;
-		}
-		if (pending.size() == p_units.size() || (p_options.only_native && !pending.is_empty())) {
-			r_error = vformat("The C compiler failed (%s).\n%s", p_compiler, log.strip_edges().left(4000));
-			return ERR_COMPILATION_FAILED;
+		if (p_only_native || pending.size() == p_units.size()) {
+			return fail();
 		}
 		for (Unit *unit : pending) {
 			unit->failed = true;
-			statistics.unoptimized_functions -= unit->functions.size();
 			statistics.failed_functions += unit->functions.size();
 		}
-		if (statistics.failed_functions > 0) {
-			print_line(log);
+		print_line(p_tool.log);
+		if (_write_library(dir, p_units) != OK) {
+			r_error = "Can't write the generated code.";
+			return ERR_FILE_CANT_WRITE;
 		}
-		pending.clear();
-		err = _write_library(p_dir, p_units);
-		if (err == OK) {
-			err = run(MSVC_FLAGS, true);
-		}
-		if (err != OK) {
-			return err;
-		}
-	}
-	if (!FileAccess::exists(p_dir.path_join("library.dll"))) {
-		r_error = vformat("The C compiler failed (%s).\n%s", p_compiler, log.strip_edges().right(4000));
-		return ERR_COMPILATION_FAILED;
 	}
 
-	if (!objects_dir.is_empty()) {
-		HashSet<String> used;
-		for (const Unit &unit : p_units) {
+	Vector<String> objects;
+	HashSet<String> used;
+	for (const Unit &unit : p_units) {
+		if (!unit.failed) {
+			objects.push_back(unit.name);
 			used.insert(unit.name + ".obj");
 		}
-		for (const String &file : DirAccess::get_files_at(objects_dir)) {
+	}
+	if (!p_tool.link(objects) || !FileAccess::exists(dir.path_join("library.dll"))) {
+		return fail();
+	}
+	if (!p_objects_dir.is_empty()) {
+		for (const String &file : DirAccess::get_files_at(p_objects_dir)) {
 			if (!used.has(file)) {
-				DirAccess::remove_absolute(objects_dir.path_join(file));
+				DirAccess::remove_absolute(p_objects_dir.path_join(file));
 			}
 		}
 	}
@@ -1344,14 +1488,96 @@ Error HENativeCompiler::build(const Options &p_options, String &r_error) {
 
 	const String output = ProjectSettings::get_singleton()->globalize_path(p_options.output);
 	const String dir = output.get_basename() + "_build";
-	Error err = DirAccess::make_dir_recursive_absolute(dir);
-	const bool msvc = compiler.get_file() == "vcvarsall.bat";
-	LocalVector<Unit> units;
-	if (err == OK && msvc && !p_options.objects_dir.is_empty()) {
-		err = DirAccess::make_dir_recursive_absolute(ProjectSettings::get_singleton()->globalize_path(p_options.objects_dir));
+	const bool with_symbols = p_options.symbols && has_symbols(p_options.platform);
+	const bool windows = p_options.platform == "windows";
+	const String id = _get_id();
+	const String symbols_name = "he_scripts_" + id.left(8);
+
+	HEToolMSVC msvc;
+	HEToolClang clang;
+	const bool is_msvc = compiler.get_file() == "vcvarsall.bat";
+	if (is_msvc) {
+		const String target = p_options.architecture == "arm64" ? "arm64" : "x64";
+		const String host = get_host_architecture() == "arm64" ? "arm64" : "x64";
+		msvc.environment_script = compiler;
+		msvc.target = target == host ? target : host + "_" + target;
+		msvc.symbols_name = symbols_name;
+	} else {
+		const bool zig = compiler.get_file().get_basename() == "zig";
+		clang.program = compiler;
+		clang.built = symbols_name;
+		clang.windows = windows;
+		clang.web = p_options.platform == "web";
+		clang.web_threads = clang.web && p_options.architecture == "wasm32_threads";
+		if (clang.web && !zig) {
+			r_error = "Only Zig can build native scripts for the web.";
+			return ERR_UNAVAILABLE;
+		}
+		if (zig) {
+			clang.target_arguments = { "cc", "-target", _get_zig_target(p_options.platform, p_options.architecture) };
+		} else if (p_options.platform == "macos") {
+			clang.target_arguments = { "-arch", p_options.architecture };
+		}
+		clang.compile_arguments = { "-fPIC", "-fno-strict-aliasing", "-fwrapv", "-ffp-contract=off", "-fvisibility=hidden", "-w" };
+		if (zig) {
+			// It adds these checks to code without optimizations.
+			clang.compile_arguments.push_back("-fno-sanitize=all");
+			clang.compile_arguments.push_back("-fno-stack-protector");
+		}
+		if (clang.web) {
+			if (clang.web_threads) {
+				clang.compile_arguments.push_back("-matomics");
+				clang.compile_arguments.push_back("-mbulk-memory");
+			}
+			// A side module of Emscripten, which is what its linker makes too.
+			clang.link_arguments = { "wasm-ld", "-shared", "--experimental-pic", String("--export=") + HEGDScriptNative::LIBRARY_SYMBOL };
+			if (clang.web_threads) {
+				clang.link_arguments.push_back("--shared-memory");
+				clang.link_arguments.push_back("--export=_emscripten_tls_init");
+			}
+		} else {
+			clang.link_arguments.push_back("-shared");
+		}
+		if (zig && (windows || p_options.platform == "linux" || p_options.platform == "android")) {
+			// The library needs nothing from the system, only what the processor doesn't have. The first time that
+			// Zig builds the libraries of Windows it needs more than a minute.
+			if (windows) {
+				clang.compile_arguments.push_back("-DNO_RUNTIME");
+			}
+			clang.link_arguments.push_back("-nostdlib");
+			clang.link_arguments.push_back("-lcompiler_rt");
+		}
+		if (p_options.platform == "macos" || p_options.platform == "ios" || p_options.platform == "visionos") {
+			// The default one has the folder where it was built.
+			String install_name = output.get_file();
+			if (p_options.platform != "macos") {
+				const String framework = install_name.get_basename();
+				install_name = framework + ".framework/" + framework;
+			}
+			clang.link_arguments.push_back("-Wl,-install_name,@rpath/" + install_name);
+		}
+		if (p_options.platform == "android") {
+			clang.link_arguments.push_back("-Wl,-soname," + output.get_file());
+			clang.link_arguments.push_back("-Wl,-z,max-page-size=16384");
+		}
+		if (with_symbols && !windows) {
+			clang.link_arguments.push_back("-Wl,--build-id=0x" + id);
+		}
 	}
+	HEBuildTool &tool = is_msvc ? static_cast<HEBuildTool &>(msvc) : clang;
+	tool.dir = dir;
+	tool.symbols = with_symbols;
+
+	Error err = DirAccess::make_dir_recursive_absolute(dir);
+	String objects_dir;
+	if (err == OK && !p_options.objects_dir.is_empty()) {
+		objects_dir = ProjectSettings::get_singleton()->globalize_path(p_options.objects_dir);
+		err = DirAccess::make_dir_recursive_absolute(objects_dir);
+	}
+	LocalVector<Unit> units;
 	if (err == OK) {
-		err = _write_sources(dir, msvc, msvc ? p_options.objects_dir : String(), units);
+		const bool incremental = !objects_dir.is_empty();
+		err = _write_sources(dir, tool.get_id(), incremental, is_msvc && incremental ? LARGE_FUNCTION_SIZE_MSVC : LARGE_FUNCTION_SIZE, units);
 	}
 	if (err != OK) {
 		r_error = "Can't write the generated code.";
@@ -1361,120 +1587,18 @@ Error HENativeCompiler::build(const Options &p_options, String &r_error) {
 		DirAccess::remove_absolute(output);
 	}
 
-	const bool with_symbols = p_options.symbols && has_symbols(p_options.platform);
-	const bool windows = p_options.platform == "windows";
-	const String id = _get_id();
-	const String symbols_name = "he_scripts_" + id.left(8);
+	err = _build_units(tool, objects_dir, p_options.only_native, units, r_error);
+	if (err != OK) {
+		r_error = vformat("%s\n%s", compiler, r_error);
+		_remove_build_dir(dir);
+		return err;
+	}
+
 	String symbols_path;
 	if (with_symbols) {
 		// Debuggers look for the files by these names.
 		symbols_path = ProjectSettings::get_singleton()->globalize_path(get_symbols_path(p_options, id)).path_join(p_options.architecture);
 		symbols_path = symbols_path.path_join(windows ? symbols_name + ".pdb" : ".build-id/" + id.left(2) + "/" + id.substr(2) + ".debug");
-	}
-
-	String log;
-	int exit_code = -1;
-	List<String> arguments;
-	List<String> symbols_arguments;
-	String program;
-	String built = "library.dll";
-	if (msvc) {
-		Options options = p_options;
-		options.symbols = with_symbols;
-		err = _build_msvc(options, compiler, dir, symbols_name, units, r_error);
-		if (err != OK) {
-			_remove_build_dir(dir);
-			return err;
-		}
-		return _finish_build(dir, output, r_error, symbols_path);
-	} else {
-		Vector<String> files;
-		for (const Unit &unit : units) {
-			files.push_back(unit.name + ".c");
-		}
-		files.push_back("library.c");
-		program = compiler;
-		const bool zig = compiler.get_file().get_basename() == "zig";
-		if (zig) {
-			arguments.push_back("cc");
-			arguments.push_back("-target");
-			arguments.push_back(_get_zig_target(p_options.platform, p_options.architecture));
-		} else if (p_options.platform == "macos") {
-			arguments.push_back("-arch");
-			arguments.push_back(p_options.architecture);
-		}
-		for (const char *flag : { "-O2", "-fPIC", "-fno-strict-aliasing", "-fwrapv", "-ffp-contract=off", "-fvisibility=hidden", "-w" }) {
-			arguments.push_back(flag);
-		}
-		if (p_options.platform == "web") {
-			if (!zig) {
-				r_error = "Only Zig can build native scripts for the web.";
-				return ERR_UNAVAILABLE;
-			}
-			const bool threads = p_options.architecture == "wasm32_threads";
-			if (threads) {
-				// Emscripten calls it in every thread. Zero means that the module has no data of its own for each one.
-				if (_write_text(dir.path_join("threads.c"), "__attribute__((visibility(\"default\"))) void *_emscripten_tls_init(void) {\n\treturn 0;\n}\n") != OK) {
-					r_error = "Can't write the generated code.";
-					return ERR_CANT_CREATE;
-				}
-				files.push_back("threads.c");
-			}
-			return _build_web(program, arguments, dir, files, threads, output, r_error);
-		}
-		arguments.push_back("-shared");
-		if (with_symbols && windows) {
-			built = symbols_name + ".dll";
-			arguments.push_back("-g");
-		}
-		if (zig && (p_options.platform == "linux" || p_options.platform == "android")) {
-			// The library needs nothing from the system, only what the processor doesn't have.
-			arguments.push_back("-nostdlib");
-			arguments.push_back("-lcompiler_rt");
-		}
-		if (p_options.platform == "macos" || p_options.platform == "ios" || p_options.platform == "visionos") {
-			// The default one has the folder where it was built.
-			String install_name = output.get_file();
-			if (p_options.platform != "macos") {
-				const String framework = install_name.get_basename();
-				install_name = framework + ".framework/" + framework;
-			}
-			arguments.push_back("-Wl,-install_name,@rpath/" + install_name);
-		}
-		if (p_options.platform == "android") {
-			arguments.push_back("-Wl,-soname," + output.get_file());
-			arguments.push_back("-Wl,-z,max-page-size=16384");
-		}
-		if (with_symbols && !windows) {
-			arguments.push_back("-Wl,--build-id=0x" + id);
-		}
-		for (const String &file : files) {
-			arguments.push_back(dir.path_join(file));
-		}
-		if (with_symbols && !windows) {
-			// The same code twice, since not every compiler comes with a tool to take them out.
-			symbols_arguments = arguments;
-			symbols_arguments.push_back("-g");
-			symbols_arguments.push_back("-o");
-			symbols_arguments.push_back(dir.path_join("library.symbols"));
-		}
-		if (!with_symbols || !windows) {
-			arguments.push_back("-s");
-		}
-		arguments.push_back("-o");
-		arguments.push_back(dir.path_join(built));
-	}
-	err = OS::get_singleton()->execute(program, arguments, &log, &exit_code, true);
-	if (err == OK && exit_code == 0 && !symbols_arguments.is_empty()) {
-		err = OS::get_singleton()->execute(program, symbols_arguments, &log, &exit_code, true);
-	}
-	if (err == OK && exit_code == 0 && built != "library.dll") {
-		DirAccess::rename_absolute(dir.path_join(built), dir.path_join("library.dll"));
-		DirAccess::rename_absolute(dir.path_join(symbols_name + ".pdb"), dir.path_join("library.symbols"));
-	}
-	if (err != OK || exit_code != 0 || !FileAccess::exists(dir.path_join("library.dll"))) {
-		r_error = vformat("The C compiler failed (%s).\n%s", compiler, log.strip_edges().left(4000));
-		return ERR_COMPILATION_FAILED;
 	}
 	return _finish_build(dir, output, r_error, symbols_path);
 }
@@ -1522,9 +1646,9 @@ static Error _run_with_progress(const List<String> &p_arguments, int p_scripts, 
 		}
 
 		if (ProgressDialog::get_singleton() && !EditorNode::is_cmdline_mode()) {
-			ProgressDialog::get_singleton()->set_task_indeterminate("he_native_compile", percent < 0);
+			ProgressDialog::get_singleton()->set_task_indeterminate("he_native_compile", percent < 0 || percent >= 100);
 		}
-		String state = percent < 0 ? vformat(TTR("Reading %d scripts..."), p_scripts) : vformat(TTR("Building the native code... %d%%"), percent);
+		String state = percent < 0 ? vformat(TTR("Reading %d scripts..."), p_scripts) : (percent < 100 ? vformat(TTR("Building the native code... %d%%"), percent) : TTR("Putting the library together..."));
 		if (!EditorNode::is_cmdline_mode()) {
 			const int seconds = (OS::get_singleton()->get_ticks_msec() - start) / 1000;
 			state += vformat(" (%d:%02d)", seconds / 60, seconds % 60);

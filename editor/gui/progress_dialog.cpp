@@ -222,7 +222,7 @@ void ProgressDialog::add_task(const String &p_task, const String &p_label, int p
 	t.progress = memnew(ProgressBar);
 	t.progress->set_theme_type_variation("PopupProgressBar");
 	t.progress->set_max(p_steps);
-	t.progress->set_value(p_steps);
+	t.progress->set_value(0);
 	vb2->add_child(t.progress);
 	t.state = memnew(Label);
 	t.state->set_clip_text(true);

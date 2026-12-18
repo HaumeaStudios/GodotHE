@@ -814,7 +814,10 @@
 			The size to use for port previews in the visual shader uniforms (toggled by clicking the "eye" icon next to an output). The value is defined in pixels at 100% zoom, and will scale with zoom automatically.
 		</member>
 		<member name="export/he_native/compiler" type="String" setter="" getter="">
-			Path to the C compiler used to export scripts as native code: Clang, GCC, Zig or the [code]vcvarsall.bat[/code] of Visual Studio. If empty, an installed one is used. Godot HE only.
+			Path to the C compiler used to export scripts as native code: Clang, GCC, Zig or the [code]vcvarsall.bat[/code] of Visual Studio. If empty, the editor uses Zig, and asks before downloading it. Godot HE only.
+		</member>
+		<member name="export/he_native/use_installed_compiler" type="bool" setter="" getter="">
+			If [code]true[/code], native scripts are built with the C compiler of the system when there is one for the platform, instead of the one that the editor downloads. Godot HE only.
 		</member>
 		<member name="export/ssh/scp" type="String" setter="" getter="">
 			Path to the SCP (secure copy) executable (used for remote deploy to desktop platforms). If left empty, the editor will attempt to run [code]scp[/code] from [code]PATH[/code].

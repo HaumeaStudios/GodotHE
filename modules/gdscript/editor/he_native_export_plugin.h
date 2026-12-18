@@ -55,7 +55,7 @@ class HENativeExportPlugin : public EditorExportPlugin {
 	HashMap<String, PackedStringArray> built_in_scripts; // By the file they are in.
 
 	void _add_message(EditorExportPlatform::ExportMessageType p_type, const String &p_message);
-	Error _fail(const String &p_message);
+	Error _fail(const String &p_message, bool p_canceled = false);
 	Error _compile(const PackedStringArray &p_scripts);
 	bool _is_template_supported() const;
 	// Merges the libraries of the architectures when the platform wants a single one. Empty if it fails.

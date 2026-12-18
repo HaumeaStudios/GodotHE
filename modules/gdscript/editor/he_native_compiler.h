@@ -37,6 +37,8 @@
 #include "core/templates/hash_set.h"
 #include "core/templates/vector.h"
 
+struct HEBuildTool;
+
 // Generates C for the byte-code of GDScript functions and builds a library with it.
 class HENativeCompiler {
 public:
@@ -49,7 +51,7 @@ public:
 		bool only_native = false;
 		bool lines = false; // Keep track of the lines in release code.
 		bool symbols = false; // Names and lines of the scripts for native debuggers and profilers, in other files.
-		String objects_dir; // Keeps the built files there to use them again, only with MSVC.
+		String objects_dir; // Keeps the built files there to use them again.
 		PackedStringArray built_in_scripts; // Paths inside of scenes and resources.
 	};
 
@@ -99,9 +101,9 @@ private:
 	void _add_function(const GDScriptFunction *p_function, const HEGDScriptNative::Code &p_code);
 	String _write_instruction(const GDScriptFunction *p_function, const HEGDScriptNative::Code &p_code, const HEGDScriptNative::Instruction &p_instruction) const;
 	static String _get_prelude();
-	Error _write_sources(const String &p_dir, bool p_msvc, const String &p_objects_dir, LocalVector<Unit> &r_units) const;
+	Error _write_sources(const String &p_dir, const String &p_tool_id, bool p_incremental, int p_large_size, LocalVector<Unit> &r_units) const;
 	Error _write_library(const String &p_dir, const LocalVector<Unit> &p_units) const;
-	Error _build_msvc(const Options &p_options, const String &p_compiler, const String &p_dir, const String &p_symbols_name, LocalVector<Unit> &p_units, String &r_error);
+	Error _build_units(HEBuildTool &p_tool, const String &p_objects_dir, bool p_only_native, LocalVector<Unit> &p_units, String &r_error);
 	void _print_progress(int64_t p_done, int64_t p_total) const;
 	bool print_progress = false;
 	String _get_id() const;
@@ -113,13 +115,15 @@ private:
 	HashMap<const GDScriptFunction *, HEGDScriptNative::Code> codes;
 	class DataWriter;
 	Error _write_only_native(const LocalVector<Ref<GDScript>> &p_scripts, const String &p_output, String &r_error) const;
+	static String _find_zig();
+	static String _find_installed_compiler(const String &p_platform, const String &p_architecture);
 	static String _find_difference(const GDScript *p_script, const GDScript *p_outline);
 
 public:
 	static bool is_target_supported(const String &p_platform, const String &p_architecture);
+	// Offers to install one if there is none for the target. Returns `ERR_SKIP` if the user cancels.
+	static Error require_compiler(const String &p_platform, const String &p_architectures, bool p_to_run, String &r_compiler, String &r_error);
 	// Returns an empty string if there is nothing to build for the target with.
-	// Installs one if there is none for the target. Empty if it can't.
-	static String require_compiler(const String &p_compiler, const String &p_platform, const String &p_architectures, String &r_error);
 	static String find_compiler(const String &p_platform, const String &p_architecture);
 
 	// `p_keep_codes` is needed to use `write_data` later.

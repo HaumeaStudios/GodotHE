@@ -112,12 +112,13 @@ String HENativeRun::_get_library(Dictionary &r_result, String &r_error, bool &r_
 		}
 	}
 
-	options.compiler = HENativeCompiler::require_compiler(options.compiler, options.platform, options.architecture, r_error);
-	if (options.compiler.is_empty()) {
+	Error err = HENativeCompiler::require_compiler(options.platform, options.architecture, true, options.compiler, r_error);
+	if (err != OK) {
+		r_canceled = err == ERR_SKIP;
 		return String();
 	}
 	options.objects_dir = dir.path_join("run_objects");
-	const Error err = HENativeCompiler::compile_scripts(scripts, false, options, r_result, r_error);
+	err = HENativeCompiler::compile_scripts(scripts, false, options, r_result, r_error);
 	if (err != OK) {
 		r_canceled = err == ERR_SKIP;
 		return String();

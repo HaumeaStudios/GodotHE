@@ -49,8 +49,8 @@ void HENativeExportPlugin::_add_message(EditorExportPlatform::ExportMessageType 
 	get_export_platform()->add_message(p_type, TTR("Native Scripts"), p_message);
 }
 
-Error HENativeExportPlugin::_fail(const String &p_message) {
-	if (only_native) {
+Error HENativeExportPlugin::_fail(const String &p_message, bool p_canceled) {
+	if (only_native || p_canceled) {
 		_add_message(EditorExportPlatform::EXPORT_MESSAGE_ERROR, p_message);
 		return ERR_COMPILATION_FAILED;
 	}
@@ -296,9 +296,9 @@ Error HENativeExportPlugin::_compile(const PackedStringArray &p_scripts) {
 
 	String error;
 	HENativeCompiler::Options options;
-	options.compiler = HENativeCompiler::require_compiler(EDITOR_GET("export/he_native/compiler"), platform_name, architectures, error);
-	if (options.compiler.is_empty()) {
-		return _fail(error);
+	Error err = HENativeCompiler::require_compiler(platform_name, architectures, false, options.compiler, error);
+	if (err != OK) {
+		return _fail(error, err == ERR_SKIP);
 	}
 	options.platform = platform_name;
 	options.architecture = architectures;
@@ -317,9 +317,10 @@ Error HENativeExportPlugin::_compile(const PackedStringArray &p_scripts) {
 		}
 	}
 	Dictionary result;
-	if (HENativeCompiler::compile_scripts(p_scripts, release, options, result, error) != OK) {
+	err = HENativeCompiler::compile_scripts(p_scripts, release, options, result, error);
+	if (err != OK) {
 		remove_files(true);
-		return _fail(error);
+		return _fail(error, err == ERR_SKIP);
 	}
 	const int failed = result.get("failed_scripts", 0);
 	if (failed > 0) {

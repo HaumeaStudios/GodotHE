@@ -33,15 +33,32 @@
 #include "core/error/error_list.h"
 #include "core/string/ustring.h"
 
-// The C compiler for native scripts when the system has none that can build for the target. It is Zig, which
-// can build for every platform. It is downloaded the first time it is needed, always the same version, and
-// kept in the data folder of the editor.
+struct EditorProgress;
+
+// The C compiler for native scripts. It is Zig, which
+// can build for every platform. The editor asks to download it the first time it is needed, always the same
+// version, and keeps it in its data folder.
 class HENativeToolchain {
 	static constexpr const char *VERSION = "0.17.1";
 
-	static Error _download(const String &p_file, const String &p_path, String &r_error);
+	enum Answer {
+		ANSWER_CANCEL,
+		ANSWER_SKIP,
+		ANSWER_USE_INSTALLED,
+		ANSWER_DOWNLOAD,
+	};
+	static inline Answer answer = ANSWER_CANCEL;
+
+	static void _answered(const String &p_action);
+	static Answer _ask(bool p_to_run, bool p_has_installed);
+	static Error _install(String &r_error);
+	static Error _download(const String &p_url, const String &p_path, EditorProgress &p_progress, int64_t p_minimum_speed, int64_t &r_speed);
+	static Error _download_archive(const String &p_file, const String &p_sha256, const String &p_path, String &r_error);
 
 public:
 	static String get_path(); // Empty if it isn't installed.
-	static Error install(String &r_error);
+	// Installs it if the user agrees. Returns `ERR_SKIP` if the user cancels, and other errors if there is no
+	// compiler but the project can still run without native code.
+	// If there is another compiler in the system, the user can choose it instead.
+	static Error request(bool p_to_run, bool p_has_installed, String &r_error);
 };
