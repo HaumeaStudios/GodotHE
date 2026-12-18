@@ -131,8 +131,6 @@ void HEExportPanel::_notification(int p_what) {
 }
 
 HEExportPanel::HEExportPanel() {
-	set_name(TTRC("Godot HE"));
-
 	native = memnew(CheckButton);
 	native->set_text(TTRC("Compile Scripts to Native Code"));
 	native->connect(SceneStringName(toggled), callable_mp(this, &HEExportPanel::_native_toggled));
@@ -141,7 +139,7 @@ HEExportPanel::HEExportPanel() {
 	Label *native_info = memnew(Label);
 	native_info->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
 	native_info->set_custom_minimum_size(Size2(200, 0));
-	native_info->set_text(TTRC("Makes the scripts faster, typed code the most. Debugging and hot reload work as usual. Uses Visual Studio, Clang, GCC or Zig. If none can build for the platform, Zig is downloaded the first time (about 100 MB)."));
+	native_info->set_text(TTRC("Makes the scripts faster, typed code the most. Debugging and hot reload work as usual. Uses the Zig compiler, and asks before downloading it the first time (about 100 MB). Another one can be chosen in the editor settings, in Export > HE Native."));
 	add_child(native_info);
 
 	only_native = memnew(CheckButton);

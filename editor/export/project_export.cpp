@@ -1729,6 +1729,14 @@ ProjectExportDialog::ProjectExportDialog() {
 	settings_vb->add_child(sections);
 	sections->set_v_size_flags(Control::SIZE_EXPAND_FILL);
 
+	ScrollContainer *he_scroll_container = memnew(ScrollContainer);
+	he_scroll_container->set_name(TTRC("Godot HE"));
+	he_scroll_container->set_horizontal_scroll_mode(ScrollContainer::SCROLL_MODE_DISABLED);
+	sections->add_child(he_scroll_container);
+	he_panel = memnew(HEExportPanel);
+	he_panel->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	he_scroll_container->add_child(he_panel);
+
 	// Main preset parameters.
 
 	VBoxContainer *parameters_vb = memnew(VBoxContainer);
@@ -2020,9 +2028,6 @@ ProjectExportDialog::ProjectExportDialog() {
 	script_mode->connect(SceneStringName(item_selected), callable_mp(this, &ProjectExportDialog::_script_export_mode_changed));
 
 	sections->add_child(script_vb);
-
-	he_panel = memnew(HEExportPanel);
-	sections->add_child(he_panel);
 
 	sections->connect("tab_changed", callable_mp(this, &ProjectExportDialog::_tab_changed));
 
