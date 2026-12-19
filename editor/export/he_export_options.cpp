@@ -102,7 +102,7 @@ bool HEExportOptions::is_native_enabled(const Ref<EditorExportPreset> &p_preset)
 	if (!from_env.is_empty()) {
 		return from_env == "1";
 	}
-	return _get(p_preset, "native", false);
+	return _get(p_preset, "native", true);
 }
 
 void HEExportOptions::set_native_enabled(const Ref<EditorExportPreset> &p_preset, bool p_enabled) {
