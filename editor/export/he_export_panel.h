@@ -44,6 +44,8 @@ class HEExportPanel : public VBoxContainer {
 	GDCLASS(HEExportPanel, VBoxContainer);
 
 	Ref<EditorExportPreset> preset;
+	VBoxContainer *key_options = nullptr;
+	Control *standard_encryption = nullptr;
 	bool updating = false;
 
 	CheckButton *native = nullptr;
@@ -73,6 +75,8 @@ protected:
 
 public:
 	void edit(const Ref<EditorExportPreset> &p_preset);
+	// Shown when the preset doesn't use the protection of Godot HE, which replaces it.
+	void set_standard_encryption(Control *p_options);
 
 	HEExportPanel();
 };

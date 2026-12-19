@@ -1947,13 +1947,9 @@ ProjectExportDialog::ProjectExportDialog() {
 
 	// Encryption export parameters.
 
-	ScrollContainer *sec_scroll_container = memnew(ScrollContainer);
-	sec_scroll_container->set_name(TTRC("Encryption"));
-	sec_scroll_container->set_horizontal_scroll_mode(ScrollContainer::SCROLL_MODE_DISABLED);
-
 	VBoxContainer *sec_vb = memnew(VBoxContainer);
 	sec_vb->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-	sec_scroll_container->add_child(sec_vb);
+	he_panel->set_standard_encryption(sec_vb);
 
 	enc_pck = memnew(CheckButton);
 	enc_pck->connect(SceneStringName(toggled), callable_mp(this, &ProjectExportDialog::_enc_pck_changed));
@@ -1997,7 +1993,6 @@ ProjectExportDialog::ProjectExportDialog() {
 	script_key_error->set_focus_mode(Control::FOCUS_ACCESSIBILITY);
 	sec_vb->add_margin_child(TTRC("Encryption Key (256-bits as hexadecimal):"), encryption_hb);
 	sec_vb->add_child(script_key_error);
-	sections->add_child(sec_scroll_container);
 
 	seed_input = memnew(LineEdit);
 	seed_input->set_accessibility_name(TTRC("Initialization vector seed"));

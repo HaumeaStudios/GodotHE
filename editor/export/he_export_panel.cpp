@@ -62,9 +62,10 @@ void HEExportPanel::_update() {
 	if (key->get_text() != current) {
 		key->set_text(current);
 	}
-	key->set_editable(enabled);
-	show_key->set_disabled(!enabled);
-	new_key->set_disabled(!enabled);
+	key_options->set_visible(enabled);
+	if (standard_encryption) {
+		standard_encryption->set_visible(!enabled);
+	}
 	key_error->set_visible(enabled && !HEExportOptions::is_key_valid(current));
 	updating = false;
 }
@@ -120,6 +121,11 @@ void HEExportPanel::edit(const Ref<EditorExportPreset> &p_preset) {
 	_update();
 }
 
+void HEExportPanel::set_standard_encryption(Control *p_options) {
+	standard_encryption = p_options;
+	add_child(standard_encryption);
+}
+
 void HEExportPanel::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_THEME_CHANGED: {
@@ -131,6 +137,10 @@ void HEExportPanel::_notification(int p_what) {
 }
 
 HEExportPanel::HEExportPanel() {
+	Label *native_title = memnew(Label(TTRC("Native Code")));
+	native_title->set_theme_type_variation("HeaderSmall");
+	add_child(native_title);
+
 	native = memnew(CheckButton);
 	native->set_text(TTRC("Compile Scripts to Native Code"));
 	native->connect(SceneStringName(toggled), callable_mp(this, &HEExportPanel::_native_toggled));
@@ -165,6 +175,10 @@ HEExportPanel::HEExportPanel() {
 	native_symbols->connect(SceneStringName(toggled), callable_mp(this, &HEExportPanel::_native_symbols_toggled));
 	add_child(native_symbols);
 
+	Label *protection_title = memnew(Label(TTRC("Protection")));
+	protection_title->set_theme_type_variation("HeaderSmall");
+	add_child(protection_title);
+
 	protect = memnew(CheckButton);
 	protect->set_text(TTRC("Protect Exported Game"));
 	protect->connect(SceneStringName(toggled), callable_mp(this, &HEExportPanel::_protect_toggled));
@@ -179,6 +193,9 @@ HEExportPanel::HEExportPanel() {
 	unsupported = memnew(Label);
 	unsupported->set_text(TTRC("The protection is only available for Windows, Linux and macOS."));
 	add_child(unsupported);
+
+	key_options = memnew(VBoxContainer);
+	add_child(key_options);
 
 	HBoxContainer *key_row = memnew(HBoxContainer);
 	key = memnew(LineEdit);
@@ -195,17 +212,17 @@ HEExportPanel::HEExportPanel() {
 	new_key = memnew(Button);
 	new_key->set_tooltip_text(TTRC("Generate a new key"));
 	key_row->add_child(new_key);
-	add_margin_child(TTRC("Protection Key"), key_row);
+	key_options->add_margin_child(TTRC("Protection Key"), key_row);
 
 	key_error = memnew(Label);
 	key_error->set_text(TTRC("The key must have 64 hexadecimal digits."));
-	add_child(key_error);
+	key_options->add_child(key_error);
 
 	Label *backup = memnew(Label);
 	backup->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
 	backup->set_custom_minimum_size(Size2(200, 0));
 	backup->set_text(TTRC("Keep a copy of the key outside the project if you plan to publish patches or DLC packs: it is stored in the \".godot\" folder, and packs exported with another key won't load."));
-	add_child(backup);
+	key_options->add_child(backup);
 
 	new_key_dialog = memnew(ConfirmationDialog);
 	new_key_dialog->set_text(TTRC("Packs exported with the current key won't work with games exported after this change. Generate a new key?"));
