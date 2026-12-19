@@ -334,11 +334,11 @@ Error EditorExportPlatform::_extract_android_assets(const String &p_bundle_path,
 }
 
 // The key of protected Godot HE exports, or the one of the preset.
-static Vector<uint8_t> _resolve_pack_key(const Ref<EditorExportPreset> &p_preset) {
-	return HEExportOptions::is_protection_enabled(p_preset) ? HEExportOptions::resolve_key(p_preset) : p_preset->resolve_script_encryption_key();
+static Vector<uint8_t> _resolve_pack_key(const Ref<EditorExportPreset> &p_preset, bool p_debug) {
+	return HEExportOptions::is_protection_enabled(p_preset) ? HEExportOptions::resolve_key(p_preset, p_debug) : p_preset->resolve_script_encryption_key();
 }
 
-Error EditorExportPlatform::_load_patches(const Ref<EditorExportPreset> &p_preset, const Vector<String> &p_patches) {
+Error EditorExportPlatform::_load_patches(const Ref<EditorExportPreset> &p_preset, const Vector<String> &p_patches, bool p_debug) {
 	if (!p_patches.is_empty()) {
 		for (const String &path : p_patches) {
 			String pck_path = path;
@@ -355,7 +355,7 @@ Error EditorExportPlatform::_load_patches(const Ref<EditorExportPreset> &p_prese
 				patch_temp_dirs.push_back(temp_dir);
 			}
 
-			Error err = PackedData::get_singleton()->add_pack(pck_path, true, 0, _resolve_pack_key(p_preset));
+			Error err = PackedData::get_singleton()->add_pack(pck_path, true, 0, _resolve_pack_key(p_preset, p_debug));
 			if (err != OK) {
 				_unload_patches();
 				add_message(EXPORT_MESSAGE_ERROR, TTR("Patch Creation"), vformat(TTR("Could not load patch pack with path \"%s\"."), pck_path));
@@ -381,9 +381,8 @@ void EditorExportPlatform::_unload_patches() {
 	patch_temp_dirs.clear();
 }
 
-Error EditorExportPlatform::_encrypt_and_store_data(Ref<FileAccess> p_fd, const Ref<EditorExportPreset> &p_preset, const String &p_path, const Vector<uint8_t> &p_data, bool &r_encrypt) {
-	const Vector<uint8_t> he_key = HEExportOptions::resolve_key(p_preset);
-	r_encrypt = !he_key.is_empty();
+Error EditorExportPlatform::_encrypt_and_store_data(Ref<FileAccess> p_fd, const Ref<EditorExportPreset> &p_preset, const String &p_path, const Vector<uint8_t> &p_data, bool &r_encrypt, const Vector<uint8_t> &p_he_key) {
+	r_encrypt = !p_he_key.is_empty();
 
 	if (!r_encrypt && p_preset->get_enc_pck()) {
 		for (const String &filter : p_preset->get_enc_in_filters()) {
@@ -404,10 +403,10 @@ Error EditorExportPlatform::_encrypt_and_store_data(Ref<FileAccess> p_fd, const 
 	Ref<FileAccessEncrypted> fae;
 	Ref<FileAccess> ftmp = p_fd;
 	if (r_encrypt) {
-		Vector<uint8_t> key = he_key.is_empty() ? p_preset->resolve_script_encryption_key() : he_key;
+		Vector<uint8_t> key = p_he_key.is_empty() ? p_preset->resolve_script_encryption_key() : p_he_key;
 		Vector<uint8_t> iv;
 		uint64_t seed = p_preset->get_seed();
-		if (seed != 0 && he_key.is_empty()) {
+		if (seed != 0 && p_he_key.is_empty()) {
 			const uint8_t *ptr = p_data.ptr();
 			int64_t len = p_data.size();
 			for (int64_t i = 0; i < len; i++) {
@@ -424,7 +423,7 @@ Error EditorExportPlatform::_encrypt_and_store_data(Ref<FileAccess> p_fd, const 
 		fae.instantiate();
 		ERR_FAIL_COND_V(fae.is_null(), ERR_FILE_CANT_OPEN);
 
-		if (!he_key.is_empty()) {
+		if (!p_he_key.is_empty()) {
 			fae->set_authenticated(p_path.trim_prefix("res://"));
 		}
 		Error err = fae->open_and_parse(ftmp, key, FileAccessEncrypted::MODE_WRITE_AES256, false, iv);
@@ -461,7 +460,7 @@ Error EditorExportPlatform::_save_pack_file(const Ref<EditorExportPreset> &p_pre
 	sd.ofs = (pd->use_sparse_pck) ? 0 : pd->f->get_position();
 	sd.size = p_data.size();
 	sd.delta = p_info.delta;
-	RETURN_IF_ERROR(_encrypt_and_store_data(ftmp, p_preset, simplified_path, p_data, sd.encrypted));
+	RETURN_IF_ERROR(_encrypt_and_store_data(ftmp, p_preset, simplified_path, p_data, sd.encrypted, pd->he_key));
 	if (!pd->use_sparse_pck) {
 		ERR_FAIL_COND_V(pd->f->get_position() - sd.ofs < (uint64_t)p_data.size(), ERR_FILE_CANT_WRITE);
 	}
@@ -494,7 +493,7 @@ Error EditorExportPlatform::_save_pack_file(const Ref<EditorExportPreset> &p_pre
 }
 
 Error EditorExportPlatform::_save_pack_patch_file(const Ref<EditorExportPreset> &p_preset, void *p_userdata, const SaveFileInfo &p_info, const Vector<uint8_t> &p_data) {
-	Ref<FileAccess> old_file = PackedData::get_singleton()->try_open_path(p_info.path, _resolve_pack_key(p_preset));
+	Ref<FileAccess> old_file = PackedData::get_singleton()->try_open_path(p_info.path, _resolve_pack_key(p_preset, ((PackData *)p_userdata)->debug));
 	if (old_file.is_null()) {
 		return _save_pack_file(p_preset, p_userdata, p_info, p_data);
 	}
@@ -2337,7 +2336,7 @@ Error EditorExportPlatform::save_pack(const Ref<EditorExportPreset> &p_preset, b
 	uint64_t file_base_ofs = 0;
 	uint64_t dir_base_ofs = 0;
 
-	const Vector<uint8_t> he_key = HEExportOptions::resolve_key(p_preset);
+	const Vector<uint8_t> he_key = HEExportOptions::resolve_key(p_preset, p_debug);
 	if (he_key.is_empty() && HEExportOptions::is_protection_enabled(p_preset)) {
 		add_message(EXPORT_MESSAGE_ERROR, TTR("Protection"), TTR("The protection key is not valid."));
 		return ERR_INVALID_DATA;
@@ -2358,6 +2357,8 @@ Error EditorExportPlatform::save_pack(const Ref<EditorExportPreset> &p_preset, b
 	// Write files.
 	PackData pd;
 	pd.ep = &ep;
+	pd.he_key = he_key;
+	pd.debug = p_debug;
 	pd.f = f;
 	pd.so_files = p_so_files;
 	pd.path = p_path;
@@ -2486,7 +2487,7 @@ Error EditorExportPlatform::export_zip(const Ref<EditorExportPreset> &p_preset, 
 
 Error EditorExportPlatform::export_pack_patch(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, const Vector<String> &p_patches, BitField<EditorExportPlatform::DebugFlags> p_flags) {
 	ExportNotifier notifier(*this, p_preset, p_debug, p_path, p_flags);
-	RETURN_IF_ERROR(_load_patches(p_preset, p_patches.is_empty() ? p_preset->get_patches() : p_patches));
+	RETURN_IF_ERROR(_load_patches(p_preset, p_patches.is_empty() ? p_preset->get_patches() : p_patches, p_debug));
 	Error err = save_pack_patch(p_preset, p_debug, p_path);
 	_unload_patches();
 	return err;
@@ -2494,7 +2495,7 @@ Error EditorExportPlatform::export_pack_patch(const Ref<EditorExportPreset> &p_p
 
 Error EditorExportPlatform::export_zip_patch(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, const Vector<String> &p_patches, BitField<EditorExportPlatform::DebugFlags> p_flags) {
 	ExportNotifier notifier(*this, p_preset, p_debug, p_path, p_flags);
-	RETURN_IF_ERROR(_load_patches(p_preset, p_patches.is_empty() ? p_preset->get_patches() : p_patches));
+	RETURN_IF_ERROR(_load_patches(p_preset, p_patches.is_empty() ? p_preset->get_patches() : p_patches, p_debug));
 	Error err = save_zip_patch(p_preset, p_debug, p_path);
 	_unload_patches();
 	return err;

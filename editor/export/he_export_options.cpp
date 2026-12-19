@@ -117,7 +117,11 @@ bool HEExportOptions::is_only_native_enabled(const Ref<EditorExportPreset> &p_pr
 	if (!from_env.is_empty()) {
 		return from_env == "1";
 	}
-	return _get(p_preset, "only_native", false);
+	return _get(p_preset, "only_native", is_protection_enabled(p_preset));
+}
+
+bool HEExportOptions::is_only_native_chosen(const Ref<EditorExportPreset> &p_preset) {
+	return is_only_native_enabled(p_preset) && (OS::get_singleton()->has_environment(ENV_ONLY_NATIVE) || bool(_get(p_preset, "only_native", false)));
 }
 
 void HEExportOptions::set_only_native_enabled(const Ref<EditorExportPreset> &p_preset, bool p_enabled) {
@@ -177,13 +181,14 @@ void HEExportOptions::set_key(const Ref<EditorExportPreset> &p_preset, const Str
 	_set(p_preset, "key", p_key.strip_edges().to_lower());
 }
 
-Vector<uint8_t> HEExportOptions::resolve_key(const Ref<EditorExportPreset> &p_preset) {
+Vector<uint8_t> HEExportOptions::resolve_key(const Ref<EditorExportPreset> &p_preset, bool p_debug) {
 	if (!is_protection_enabled(p_preset)) {
 		return Vector<uint8_t>();
 	}
 	const String key = get_key(p_preset);
 	ERR_FAIL_COND_V_MSG(!is_key_valid(key), Vector<uint8_t>(), "The protection key must have 64 hexadecimal digits.");
-	return key.hex_decode();
+	const Vector<uint8_t> decoded = key.hex_decode();
+	return p_debug ? HEPackProtection::derive_key(decoded, "he-debug-export") : decoded;
 }
 
 void HEExportOptions::copy_options(const Ref<EditorExportPreset> &p_from, const Ref<EditorExportPreset> &p_to) {

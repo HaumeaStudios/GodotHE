@@ -58,6 +58,8 @@ public:
 
 	// Release exports without the byte-code of the scripts.
 	static bool is_only_native_enabled(const Ref<EditorExportPreset> &p_preset);
+	// It is the default of protected exports, but the user can ask for it too.
+	static bool is_only_native_chosen(const Ref<EditorExportPreset> &p_preset);
 	static void set_only_native_enabled(const Ref<EditorExportPreset> &p_preset, bool p_enabled);
 
 	// Keeps track of the lines of the scripts in release exports, so crash reports have them.
@@ -74,7 +76,8 @@ public:
 	static bool is_key_valid(const String &p_key);
 
 	// Empty unless the preset is protected.
-	static Vector<uint8_t> resolve_key(const Ref<EditorExportPreset> &p_preset);
+	// Debug exports run under debuggers, so they get a key that says nothing about the one of release exports.
+	static Vector<uint8_t> resolve_key(const Ref<EditorExportPreset> &p_preset, bool p_debug);
 
 	static void copy_options(const Ref<EditorExportPreset> &p_from, const Ref<EditorExportPreset> &p_to);
 	static void rename_preset(const String &p_from, const String &p_to);

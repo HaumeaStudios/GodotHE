@@ -160,7 +160,7 @@ HEExportPanel::HEExportPanel() {
 	Label *only_native_info = memnew(Label);
 	only_native_info->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
 	only_native_info->set_custom_minimum_size(Size2(200, 0));
-	only_native_info->set_text(TTRC("The game only has the declarations of its scripts, and their code is in the native library. The export fails if a script can't be compiled. Needs the export templates of Godot HE."));
+	only_native_info->set_text(TTRC("The game only has the declarations of its scripts, and their code is in the native library. The export fails if a script can't be compiled. It is the default of protected exports. Needs the export templates of Godot HE."));
 	add_child(only_native_info);
 
 	native_lines = memnew(CheckButton);

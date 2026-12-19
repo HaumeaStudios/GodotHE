@@ -194,7 +194,7 @@ Error EditorExportPlatformPC::export_project(const Ref<EditorExportPreset> &p_pr
 	}
 	if (err == OK && HEExportOptions::is_protection_enabled(p_preset)) {
 		const String pack = p_preset->get("binary_format/embed_pck") ? p_path : p_path.get_basename() + ".pck";
-		const HEExportCheck::Result result = HEExportCheck::check_export(p_path, pack, HEExportOptions::resolve_key(p_preset), !p_debug);
+		const HEExportCheck::Result result = HEExportCheck::check_export(p_path, pack, HEExportOptions::resolve_key(p_preset, p_debug), !p_debug);
 		for (const String &warning : result.warnings) {
 			add_message(EXPORT_MESSAGE_WARNING, TTR("Protection"), warning);
 		}
@@ -376,7 +376,7 @@ Error EditorExportPlatformPC::prepare_template(const Ref<EditorExportPreset> &p_
 	}
 
 	if (HEExportOptions::is_protection_enabled(p_preset)) {
-		const Vector<uint8_t> key = HEExportOptions::resolve_key(p_preset);
+		const Vector<uint8_t> key = HEExportOptions::resolve_key(p_preset, p_debug);
 		if (key.is_empty()) {
 			add_message(EXPORT_MESSAGE_ERROR, TTR("Protection"), TTR("The protection key is not valid."));
 			return ERR_INVALID_DATA;

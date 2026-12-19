@@ -110,11 +110,13 @@ public:
 		EditorProgress *ep = nullptr;
 		Vector<SharedObject> *so_files = nullptr;
 		bool use_sparse_pck = false;
+		Vector<uint8_t> he_key;
+		bool debug = false;
 	};
 
 	static bool _store_header(Ref<FileAccess> p_fd, bool p_enc, bool p_sparse, uint64_t &r_file_base_ofs, uint64_t &r_dir_base_ofs, const String &p_salt, const Vector<uint8_t> &p_he_key = Vector<uint8_t>());
 	static bool _encrypt_and_store_directory(Ref<FileAccess> p_fd, PackData &p_pack_data, const Vector<uint8_t> &p_key, uint64_t p_seed, uint64_t p_file_base, bool p_he_authenticated = false);
-	static Error _encrypt_and_store_data(Ref<FileAccess> p_fd, const Ref<EditorExportPreset> &p_preset, const String &p_path, const Vector<uint8_t> &p_data, bool &r_encrypt);
+	static Error _encrypt_and_store_data(Ref<FileAccess> p_fd, const Ref<EditorExportPreset> &p_preset, const String &p_path, const Vector<uint8_t> &p_data, bool &r_encrypt, const Vector<uint8_t> &p_he_key = Vector<uint8_t>());
 
 private:
 	struct ZipData {
@@ -225,7 +227,7 @@ protected:
 	Error ssh_push_to_remote(const String &p_host, const String &p_port, const Vector<String> &p_scp_args, const String &p_src_file, const String &p_dst_file) const;
 
 	Error _extract_android_assets(const String &p_bundle_path, String &r_pck_path, String &r_temp_dir);
-	Error _load_patches(const Ref<EditorExportPreset> &p_preset, const Vector<String> &p_patches);
+	Error _load_patches(const Ref<EditorExportPreset> &p_preset, const Vector<String> &p_patches, bool p_debug);
 	void _unload_patches();
 
 	Ref<Image> _load_icon_or_splash_image(const String &p_path, Error *r_error) const;

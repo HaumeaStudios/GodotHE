@@ -74,7 +74,11 @@ void HENativeExportPlugin::_export_begin(const HashSet<String> &p_features, bool
 	const String extension = p_path.get_extension().to_lower();
 	if (p_path.is_empty() || extension == "pck" || (extension == "zip" && !p_features.has("macos"))) {
 		// Packs exported on their own don't carry libraries.
+		only_native = only_native && HEExportOptions::is_only_native_chosen(get_export_preset());
 		enabled = only_native;
+		if (release && !only_native && HEExportOptions::is_only_native_enabled(get_export_preset())) {
+			_add_message(EditorExportPlatform::EXPORT_MESSAGE_WARNING, TTR("Packs can't have native code, so this one has the byte-code of its scripts."));
+		}
 		failure = TTR("Packs can't have native code, and this preset leaves the code of the scripts out of the game. Use another preset to export packs.");
 		return;
 	}
