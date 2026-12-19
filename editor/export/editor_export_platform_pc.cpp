@@ -37,6 +37,7 @@
 #include "core/io/zip_io.h"
 #include "core/os/os.h"
 #include "core/os/shared_object.h"
+#include "editor/export/he_export_check.h"
 #include "editor/export/he_export_options.h"
 #include "scene/resources/image_texture.h" // IWYU pragma: keep. Misdetection of `logo`.
 
@@ -190,6 +191,21 @@ Error EditorExportPlatformPC::export_project(const Ref<EditorExportPreset> &p_pr
 	}
 	if (err == OK) {
 		err = export_project_data(p_preset, p_debug, p_path, p_flags);
+	}
+	if (err == OK && HEExportOptions::is_protection_enabled(p_preset)) {
+		const String pack = p_preset->get("binary_format/embed_pck") ? p_path : p_path.get_basename() + ".pck";
+		const HEExportCheck::Result result = HEExportCheck::check_export(p_path, pack, HEExportOptions::resolve_key(p_preset), !p_debug);
+		for (const String &warning : result.warnings) {
+			add_message(EXPORT_MESSAGE_WARNING, TTR("Protection"), warning);
+		}
+		for (const String &error : result.errors) {
+			add_message(EXPORT_MESSAGE_ERROR, TTR("Protection"), error);
+		}
+		if (!result.errors.is_empty()) {
+			add_message(EXPORT_MESSAGE_ERROR, TTR("Protection"), TTR("Don't publish this export, it is not well protected."));
+			return ERR_INVALID_DATA;
+		}
+		print_line("The protection of the export was checked.");
 	}
 
 	return err;

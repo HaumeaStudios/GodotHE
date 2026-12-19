@@ -38,6 +38,12 @@ TEST_FORCE_LINK(test_he_pack_protection)
 #include "core/os/os.h"
 #include "tests/test_utils.h"
 
+#ifdef TOOLS_ENABLED
+#include "core/io/file_access_pack.h"
+#include "core/io/pck_packer.h"
+#include "editor/export/he_export_check.h"
+#endif
+
 namespace TestHEPackProtection {
 
 static Vector<uint8_t> make_key(uint8_t p_first) {
@@ -137,5 +143,116 @@ TEST_CASE("[HEPackProtection] Templates are provisioned without leaving the key 
 	}
 	CHECK_FALSE(key_found);
 }
+
+#ifdef TOOLS_ENABLED
+// A pack with one file, like the ones of the exporter.
+static void write_pack(const String &p_path, const Vector<uint8_t> &p_key, uint32_t p_file_flags, const String &p_name) {
+	const String part = TestUtils::get_temp_path("he_part.bin");
+	const Vector<uint8_t> data = { 1, 2, 3, 4, 5 };
+	write_sealed(part, p_key, p_name, data);
+	const Vector<uint8_t> content = FileAccess::get_file_as_bytes(part);
+
+	Ref<FileAccessEncrypted> directory;
+	directory.instantiate();
+	directory->set_authenticated("directory");
+	REQUIRE(directory->open_and_parse(FileAccess::open(part, FileAccess::WRITE), p_key, FileAccessEncrypted::MODE_WRITE_AES256, false) == OK);
+	const CharString name = p_name.utf8();
+	directory->store_32(name.length());
+	directory->store_buffer((const uint8_t *)name.get_data(), name.length());
+	directory->store_64(0);
+	directory->store_64(data.size());
+	for (int i = 0; i < 16; i++) {
+		directory->store_8(0);
+	}
+	directory->store_32(p_file_flags);
+	directory->close();
+
+	Ref<FileAccess> pack = FileAccess::open(p_path, FileAccess::WRITE);
+	for (const uint32_t value : { HEPackProtection::get_magic(p_key), uint32_t(PACK_FORMAT_VERSION), 4u, 8u, 0u, uint32_t(PACK_DIR_ENCRYPTED | PACK_REL_FILEBASE | PACK_HE_AUTHENTICATED) }) {
+		pack->store_32(value);
+	}
+	pack->store_64(104);
+	pack->store_64(104 + content.size());
+	for (int i = 0; i < 16; i++) {
+		pack->store_32(0);
+	}
+	pack->store_buffer(content);
+	pack->store_32(1);
+	pack->store_buffer(FileAccess::get_file_as_bytes(part));
+}
+
+TEST_CASE("[HEPackProtection] The check of the exports finds packs that aren't protected") {
+	const String path = TestUtils::get_temp_path("he_check.pck");
+	const Vector<uint8_t> key = make_key(3);
+	const auto check = [&](const Vector<uint8_t> &p_key) {
+		HEExportCheck::Result result;
+		HEExportCheck::check_pack(path, p_key, false, result);
+		return result;
+	};
+
+	write_pack(path, key, PACK_FILE_ENCRYPTED, "main.scn");
+	CHECK(check(key).errors.is_empty());
+	CHECK(check(key).warnings.is_empty());
+
+	ERR_PRINT_OFF;
+	CHECK_FALSE(check(make_key(4)).errors.is_empty());
+
+	Vector<uint8_t> modified = FileAccess::get_file_as_bytes(path);
+	modified.write[104 + 60] ^= 1;
+	FileAccess::open(path, FileAccess::WRITE)->store_buffer(modified);
+	CHECK_FALSE(check(key).errors.is_empty());
+
+	write_pack(path, key, 0, "main.scn");
+	CHECK_FALSE(check(key).errors.is_empty());
+	write_pack(path, key, PACK_FILE_ENCRYPTED, ".godot/he/export.cfg");
+	CHECK(check(key).warnings.size() == 1);
+
+	Ref<PCKPacker> packer;
+	packer.instantiate();
+	const String plain = TestUtils::get_temp_path("he_plain.txt");
+	FileAccess::open(plain, FileAccess::WRITE)->store_string("text");
+	REQUIRE(packer->pck_start(path) == OK);
+	packer->add_file("text.txt", plain);
+	packer->flush();
+	CHECK_FALSE(check(key).errors.is_empty());
+	ERR_PRINT_ON;
+}
+
+TEST_CASE("[HEPackProtection] The check of the exports finds keys and symbols in binaries") {
+	const Vector<uint8_t> key = make_key(5);
+	const auto check = [&](const Vector<uint8_t> &p_image, bool p_release) {
+		HEExportCheck::Result result;
+		HEExportCheck::check_binary("game", p_image, key, p_release, result);
+		return result;
+	};
+	Vector<uint8_t> image;
+	image.resize_initialized(1024);
+	CHECK(check(image, true).errors.is_empty());
+
+	Vector<uint8_t> with_key = image;
+	memcpy(with_key.ptrw() + image.size() - key.size(), key.ptr(), key.size());
+	CHECK(check(with_key, true).errors.size() == 1);
+	Vector<uint8_t> with_text = image;
+	const CharString text = String::hex_encode_buffer(key.ptr(), key.size()).ascii();
+	memcpy(with_text.ptrw() + 100, text.get_data(), text.length());
+	CHECK(check(with_text, true).errors.size() == 1);
+
+	Vector<uint8_t> elf = image;
+	memcpy(elf.ptrw(), "\177ELF", 4);
+	CHECK(check(elf, true).warnings.is_empty());
+	memcpy(elf.ptrw() + 500, ".debug_info", 11);
+	CHECK(check(elf, true).warnings.size() == 1);
+	CHECK(check(elf, false).warnings.is_empty());
+
+	Vector<uint8_t> pe = image;
+	pe.write[0] = 'M';
+	pe.write[1] = 'Z';
+	pe.write[60] = 128;
+	memcpy(pe.ptrw() + 128, "PE\0\0", 4);
+	CHECK(check(pe, true).warnings.is_empty());
+	pe.write[128 + 16] = 1;
+	CHECK(check(pe, true).warnings.size() == 1);
+}
+#endif // TOOLS_ENABLED
 
 } // namespace TestHEPackProtection
