@@ -50,6 +50,7 @@
 namespace {
 
 constexpr int MARKER_SIZE = 32;
+constexpr int MARKER_VERSION_AT = 14;
 
 struct KeySlot {
 	uint8_t marker[MARKER_SIZE];
@@ -60,8 +61,10 @@ struct KeySlot {
 
 // Volatile, so the empty slot is never folded into the code that reads it.
 // The exporter replaces the marker too: a protected game does not contain it.
+// Its first bytes are a text that ends in a version. Change the version (byte 14) when protected games
+// made by the editor can't be opened by the templates built before.
 volatile KeySlot key_slot = {
-	{ 0x9d, 0x48, 0x45, 0x2d, 0x4b, 0x45, 0x59, 0x2d, 0x53, 0x4c, 0x4f, 0x54, 0x2d, 0x76, 0x31, 0xe3,
+	{ 0x9d, 0x48, 0x45, 0x2d, 0x4b, 0x45, 0x59, 0x2d, 0x53, 0x4c, 0x4f, 0x54, 0x2d, 0x76, 0x32, 0xe3,
 			0x51, 0xc7, 0x0e, 0xa2, 0x7f, 0x16, 0xd8, 0x3b, 0x94, 0x6a, 0xf5, 0x20, 0xbc, 0x83, 0x4e, 0x17 },
 	{},
 	{},
@@ -316,6 +319,28 @@ Vector<uint8_t> HEPackProtection::generate_key() {
 		key.clear();
 	}
 	return key;
+}
+
+HEPackProtection::TemplateKind HEPackProtection::identify_template(const uint8_t *p_image, uint64_t p_size) {
+	uint8_t marker[MARKER_SIZE];
+	for (int i = 0; i < MARKER_SIZE; i++) {
+		marker[i] = key_slot.marker[i];
+	}
+	TemplateKind kind = TEMPLATE_NOT_HE;
+	for (uint64_t at = 0; at + sizeof(KeySlot) <= p_size; at++) {
+		const uint8_t *found = (const uint8_t *)memchr(p_image + at, marker[0], p_size - sizeof(KeySlot) - at + 1);
+		if (!found) {
+			break;
+		}
+		at = found - p_image;
+		if (memcmp(found, marker, MARKER_SIZE) == 0) {
+			return TEMPLATE_COMPATIBLE;
+		}
+		if (memcmp(found, marker, MARKER_VERSION_AT) == 0) {
+			kind = TEMPLATE_OTHER_VERSION;
+		}
+	}
+	return kind;
 }
 
 int HEPackProtection::provision(uint8_t *p_image, uint64_t p_size, const Vector<uint8_t> &p_key) {

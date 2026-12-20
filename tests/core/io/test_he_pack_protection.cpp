@@ -134,7 +134,9 @@ TEST_CASE("[HEPackProtection] Templates are provisioned without leaving the key 
 	const Vector<uint8_t> key = make_key(7);
 	Vector<uint8_t> image = FileAccess::get_file_as_bytes(OS::get_singleton()->get_executable_path());
 	REQUIRE(image.size() > 0);
+	CHECK(HEPackProtection::identify_template(image.ptr(), image.size()) == HEPackProtection::TEMPLATE_COMPATIBLE);
 	CHECK(HEPackProtection::provision(image.ptrw(), image.size(), key) == 1);
+	CHECK(HEPackProtection::identify_template(image.ptr(), image.size()) == HEPackProtection::TEMPLATE_NOT_HE);
 	// The marker is gone, so there is nothing left to provision.
 	CHECK(HEPackProtection::provision(image.ptrw(), image.size(), key) == 0);
 	bool key_found = false;

@@ -65,6 +65,14 @@ public:
 	static void hmac_sha256(const Vector<uint8_t> &p_key, const Vector<const uint8_t *> &p_parts, const Vector<uint64_t> &p_sizes, uint8_t r_tag[TAG_SIZE]);
 
 #ifdef TOOLS_ENABLED
+	enum TemplateKind {
+		TEMPLATE_UNKNOWN, // It couldn't be read.
+		TEMPLATE_NOT_HE,
+		TEMPLATE_OTHER_VERSION, // It has a slot, but reads the key in another way.
+		TEMPLATE_COMPATIBLE,
+	};
+	static TemplateKind identify_template(const uint8_t *p_image, uint64_t p_size);
+
 	static Vector<uint8_t> generate_key();
 	// Fills every slot found in a template (universal binaries have one per architecture) and returns how many there were.
 	static int provision(uint8_t *p_image, uint64_t p_size, const Vector<uint8_t> &p_key);

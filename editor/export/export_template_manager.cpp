@@ -299,6 +299,12 @@ void ExportTemplateManager::_tpz_file_selected(const String &p_file) {
 		return;
 	}
 
+	if (godot_he_is_build() && !version.contains(".he.")) {
+		EditorNode::get_singleton()->show_warning(vformat(TTR("This file has the export templates of the original Godot (%s), which are not compatible with Godot HE. Install the ones of %s."), version, GODOT_VERSION_FULL_CONFIG));
+		unzClose(pkg);
+		return;
+	}
+
 	Ref<DirAccess> d = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
 	String template_path = EditorPaths::get_singleton()->get_export_templates_dir().path_join(version);
 	Error err = d->make_dir_recursive(template_path);

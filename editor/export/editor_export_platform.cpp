@@ -56,6 +56,7 @@
 #include "editor/export/editor_export.h"
 #include "editor/export/editor_export_plugin.h"
 #include "editor/export/he_export_options.h"
+#include "editor/export/he_template_check.h"
 #include "editor/file_system/editor_file_system.h"
 #include "editor/file_system/editor_paths.h"
 #include "editor/script/script_editor_plugin.h"
@@ -2563,6 +2564,12 @@ bool EditorExportPlatform::can_export(const Ref<EditorExportPreset> &p_preset, S
 
 	if (!templates_error.is_empty()) {
 		r_error += templates_error;
+	}
+
+	String he_error;
+	valid = HETemplateCheck::check_preset(this, p_preset, he_error) && valid;
+	if (!he_error.is_empty()) {
+		r_error += (r_error.is_empty() || r_error.ends_with("\n") ? "" : "\n") + he_error;
 	}
 
 	String export_plugins_warning;

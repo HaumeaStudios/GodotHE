@@ -281,8 +281,9 @@ Error HENativeExportPlugin::_export_files_begin(const HashSet<String> &p_paths) 
 }
 
 Error HENativeExportPlugin::_compile(const PackedStringArray &p_scripts) {
-	if (only_native && !_is_template_supported()) {
-		return _fail(TTR("The export template can't run games without the code of their scripts. Use the release templates of this version of Godot HE."));
+	// Outside Windows and Linux only the release template can be looked at.
+	if ((release || platform_name == "windows" || platform_name == "linux") && !_is_template_supported()) {
+		return _fail(only_native ? TTR("The export template can't run games without the code of their scripts. Use the release templates of this version of Godot HE.") : TTR("The export template can't run native scripts. Use the templates of this version of Godot HE."));
 	}
 
 	const String dir = EditorPaths::get_singleton()->get_project_data_dir().path_join("he/native");

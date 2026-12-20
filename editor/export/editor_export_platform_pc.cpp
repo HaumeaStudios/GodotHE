@@ -39,6 +39,7 @@
 #include "core/os/shared_object.h"
 #include "editor/export/he_export_check.h"
 #include "editor/export/he_export_options.h"
+#include "editor/export/he_template_check.h"
 #include "scene/resources/image_texture.h" // IWYU pragma: keep. Misdetection of `logo`.
 
 void EditorExportPlatformPC::get_preset_features(const Ref<EditorExportPreset> &p_preset, List<String> *r_features) const {
@@ -399,7 +400,7 @@ Error EditorExportPlatformPC::prepare_template(const Ref<EditorExportPreset> &p_
 		if (err != OK) {
 			// Never ship an executable which can't read its own pack, or one that looks protected and is not.
 			da->remove(p_path);
-			add_message(EXPORT_MESSAGE_ERROR, TTR("Protection"), err == ERR_FILE_UNRECOGNIZED ? TTR("Protected exports need a Godot HE export template, and this one is from another engine. Use one of Godot HE, or turn off \"Protect Exported Game\" in the Godot HE tab of the preset.") : TTR("Failed to write the protection key in the exported executable."));
+			add_message(EXPORT_MESSAGE_ERROR, TTR("Protection"), err == ERR_FILE_UNRECOGNIZED ? HETemplateCheck::get_message(template_path, HETemplateCheck::identify(template_path)) + "\n" + TTR("Use the export templates of Godot HE, or turn off \"Protect Exported Game\" in the Godot HE tab to export without protection.") : TTR("Failed to write the protection key in the exported executable."));
 			return err;
 		}
 	}
