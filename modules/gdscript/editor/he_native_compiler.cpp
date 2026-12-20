@@ -43,6 +43,7 @@
 #include "core/io/config_file.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/io/he_pack_protection.h"
 #include "core/io/resource_loader.h"
 #include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
@@ -950,9 +951,18 @@ Error HENativeCompiler::_write_library(const String &p_dir, const LocalVector<Un
 	library += functions.as_string();
 	const String id = _get_id();
 	library += vformat("};\nstatic const Library library={ABI,%d,functions,{0x%sULL,0x%sULL}};\n", count, id.left(16), id.substr(16));
+	// Empty share slot. The exporter fills it when the pack key is split between the game and this library.
+	uint8_t marker[HEPackProtection::KEY_SIZE];
+	HEPackProtection::get_library_share_marker(marker);
+	library += "static volatile unsigned char he_library_share[128]={";
+	for (int i = 0; i < HEPackProtection::KEY_SIZE; i++) {
+		library += vformat("%d,", int(marker[i]));
+	}
+	library += "};\n";
 	library += vformat("EXPORT const Library *%s(const Host *h){\n", HEGDScriptNative::LIBRARY_SYMBOL);
 	library += "if(h->abi_version!=ABI||h->variant_size!=VS||h->variant_data_offset!=DATA||h->real_size!=sizeof(real_t)||h->operation_count!=OPERATIONS) return 0;\n";
-	library += "host=*h;\nreturn &library;\n}\n";
+	// The volatile read keeps the share slot in the binary, where the exporter can fill it.
+	library += "host=*h;\n(void)he_library_share[0];\nreturn &library;\n}\n";
 	return _write_text(p_dir.path_join("library.c"), library.as_string());
 }
 

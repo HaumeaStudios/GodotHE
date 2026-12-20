@@ -45,7 +45,17 @@ public:
 	// True in a protected game: only authenticated packs load and settings can't be overridden.
 	static bool is_active();
 	static bool is_debugger_attached();
+	// The pack key: the master key of the slot, combined with the share of the native library when it has one,
+	// so the executable alone can't open the pack.
 	static Vector<uint8_t> get_key();
+
+	// The pack key of a master key and a library share. The share, when present, is in the native scripts library,
+	// which is a separate file: an attacker then needs the executable and the library, not just one of them.
+	static Vector<uint8_t> combine_with_share(const Vector<uint8_t> &p_master, const Vector<uint8_t> &p_share);
+	// The share stored in a native scripts library, or empty if it has none. Reads the file, never runs it.
+	static Vector<uint8_t> read_library_share(const String &p_path);
+	// Where the native scripts library of a game should be, next to its executable, or empty if there is none.
+	static String guess_library_path();
 
 	// Separate keys for encryption and authentication, derived from the project key.
 	static Vector<uint8_t> derive_key(const Vector<uint8_t> &p_key, const char *p_purpose, const CharString &p_context = CharString());
@@ -59,5 +69,11 @@ public:
 	// Fills every slot found in a template (universal binaries have one per architecture) and returns how many there were.
 	static int provision(uint8_t *p_image, uint64_t p_size, const Vector<uint8_t> &p_key);
 	static Error provision_file(const String &p_path, const Vector<uint8_t> &p_key);
+
+	// The bytes the generated native library carries, so the exporter can find the empty share slot to fill.
+	static void get_library_share_marker(uint8_t r_marker[KEY_SIZE]);
+	// Fills the share slots of a native scripts library file. Returns how many there were.
+	static int provision_library_share(uint8_t *p_image, uint64_t p_size, const Vector<uint8_t> &p_share);
+	static Error provision_library_share_file(const String &p_path, const Vector<uint8_t> &p_share);
 #endif
 };

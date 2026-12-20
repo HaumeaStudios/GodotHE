@@ -253,6 +253,48 @@ TEST_CASE("[HEPackProtection] The check of the exports finds keys and symbols in
 	pe.write[128 + 16] = 1;
 	CHECK(check(pe, true).warnings.size() == 1);
 }
+
+TEST_CASE("[HEPackProtection] The pack key can be split between the game and its native library") {
+	const Vector<uint8_t> master = make_key(9);
+	const Vector<uint8_t> share = make_key(10);
+	const Vector<uint8_t> combined = HEPackProtection::combine_with_share(master, share);
+	CHECK(combined.size() == HEPackProtection::KEY_SIZE);
+	CHECK(combined != master);
+	CHECK(combined != share);
+	CHECK(HEPackProtection::combine_with_share(master, share) == combined); // Same halves, same key.
+	CHECK(HEPackProtection::combine_with_share(make_key(11), share) != combined); // The master is needed.
+	CHECK(HEPackProtection::combine_with_share(master, make_key(12)) != combined); // The share is needed.
+
+	uint8_t marker[HEPackProtection::KEY_SIZE];
+	HEPackProtection::get_library_share_marker(marker);
+	Vector<uint8_t> image;
+	for (int i = 0; i < 200; i++) {
+		image.push_back(uint8_t(i * 7));
+	}
+	const int slot_at = image.size();
+	for (int i = 0; i < HEPackProtection::KEY_SIZE; i++) {
+		image.push_back(marker[i]);
+	}
+	for (int i = 0; i < 96; i++) {
+		image.push_back(0);
+	}
+	for (int i = 0; i < 200; i++) {
+		image.push_back(uint8_t(i * 3));
+	}
+
+	const String path = TestUtils::get_temp_path("he_library.bin");
+	FileAccess::open(path, FileAccess::WRITE)->store_buffer(image);
+	CHECK(HEPackProtection::read_library_share(path).is_empty()); // Not filled yet.
+
+	CHECK(HEPackProtection::provision_library_share(image.ptrw(), image.size(), share) == 1);
+	CHECK(memcmp(image.ptr() + slot_at, marker, HEPackProtection::KEY_SIZE) == 0); // The marker stays.
+	FileAccess::open(path, FileAccess::WRITE)->store_buffer(image);
+	CHECK(HEPackProtection::read_library_share(path) == share);
+
+	Vector<uint8_t> without_slot;
+	without_slot.resize_initialized(300);
+	CHECK(HEPackProtection::provision_library_share(without_slot.ptrw(), without_slot.size(), share) == 0);
+}
 #endif // TOOLS_ENABLED
 
 } // namespace TestHEPackProtection

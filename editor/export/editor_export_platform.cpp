@@ -335,7 +335,7 @@ Error EditorExportPlatform::_extract_android_assets(const String &p_bundle_path,
 
 // The key of protected Godot HE exports, or the one of the preset.
 static Vector<uint8_t> _resolve_pack_key(const Ref<EditorExportPreset> &p_preset, bool p_debug) {
-	return HEExportOptions::is_protection_enabled(p_preset) ? HEExportOptions::resolve_key(p_preset, p_debug) : p_preset->resolve_script_encryption_key();
+	return HEExportOptions::is_protection_enabled(p_preset) ? HEExportOptions::resolve_pack_key(p_preset, p_debug) : p_preset->resolve_script_encryption_key();
 }
 
 Error EditorExportPlatform::_load_patches(const Ref<EditorExportPreset> &p_preset, const Vector<String> &p_patches, bool p_debug) {
@@ -2336,7 +2336,7 @@ Error EditorExportPlatform::save_pack(const Ref<EditorExportPreset> &p_preset, b
 	uint64_t file_base_ofs = 0;
 	uint64_t dir_base_ofs = 0;
 
-	const Vector<uint8_t> he_key = HEExportOptions::resolve_key(p_preset, p_debug);
+	const Vector<uint8_t> he_key = HEExportOptions::resolve_pack_key(p_preset, p_debug);
 	if (he_key.is_empty() && HEExportOptions::is_protection_enabled(p_preset)) {
 		add_message(EXPORT_MESSAGE_ERROR, TTR("Protection"), TTR("The protection key is not valid."));
 		return ERR_INVALID_DATA;

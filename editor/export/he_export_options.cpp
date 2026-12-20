@@ -191,6 +191,30 @@ Vector<uint8_t> HEExportOptions::resolve_key(const Ref<EditorExportPreset> &p_pr
 	return p_debug ? HEPackProtection::derive_key(decoded, "he-debug-export") : decoded;
 }
 
+Vector<uint8_t> HEExportOptions::get_share(const Ref<EditorExportPreset> &p_preset) {
+	String share = _get(p_preset, "share", String());
+	if (!is_key_valid(share)) {
+		const Vector<uint8_t> generated = HEPackProtection::generate_key();
+		ERR_FAIL_COND_V_MSG(generated.is_empty(), Vector<uint8_t>(), "Can't generate a protection share.");
+		share = String::hex_encode_buffer(generated.ptr(), generated.size());
+		_set(p_preset, "share", share);
+	}
+	return share.hex_decode();
+}
+
+bool HEExportOptions::is_library_split(const Ref<EditorExportPreset> &p_preset, bool p_debug) {
+	// Only release exports that leave the code of the scripts out always ship a native library to hold the share.
+	return !p_debug && is_protection_enabled(p_preset) && is_only_native_enabled(p_preset);
+}
+
+Vector<uint8_t> HEExportOptions::resolve_pack_key(const Ref<EditorExportPreset> &p_preset, bool p_debug) {
+	const Vector<uint8_t> master = resolve_key(p_preset, p_debug);
+	if (master.is_empty() || !is_library_split(p_preset, p_debug)) {
+		return master;
+	}
+	return HEPackProtection::combine_with_share(master, get_share(p_preset));
+}
+
 void HEExportOptions::copy_options(const Ref<EditorExportPreset> &p_from, const Ref<EditorExportPreset> &p_to) {
 	Ref<ConfigFile> config;
 	config.instantiate();

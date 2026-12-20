@@ -39,6 +39,7 @@
 #include "core/io/config_file.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/io/he_pack_protection.h"
 #include "core/io/zip_io.h"
 #include "editor/export/he_export_options.h"
 #include "editor/export/lipo.h"
@@ -349,6 +350,14 @@ Error HENativeExportPlugin::_compile(const PackedStringArray &p_scripts) {
 		add_file(HEGDScriptNative::DATA_PATH, data, false);
 	}
 
+	// When the pack key is split, the library carries a share of it. It must be written before the sha256,
+	// which the game checks, and before the library is copied into the export.
+	const bool split = HEExportOptions::is_library_split(get_export_preset(), !release);
+	const Vector<uint8_t> share = split ? HEExportOptions::get_share(get_export_preset()) : Vector<uint8_t>();
+	const auto provision_share = [&](const String &p_path) {
+		return !split || HEPackProtection::provision_library_share_file(p_path, share) == OK;
+	};
+
 	Ref<ConfigFile> manifest;
 	manifest.instantiate();
 	manifest->set_value("library", "file", library_name);
@@ -356,12 +365,19 @@ Error HENativeExportPlugin::_compile(const PackedStringArray &p_scripts) {
 	manifest->set_value("library", "lines", lines);
 	if (platform_name == "android") {
 		for (const String &name : list) {
-			add_shared_object(HENativeCompiler::get_library_path(options, name), { name });
+			const String path = HENativeCompiler::get_library_path(options, name);
+			if (!provision_share(path)) {
+				return _fail(TTR("Can't write the protection share in the native library."));
+			}
+			add_shared_object(path, { name });
 		}
 	} else {
 		const String path = list.size() > 1 ? _merge_libraries(options) : library_path;
 		if (path.is_empty()) {
 			return _fail(TTR("Can't join the libraries of the architectures."));
+		}
+		if (!provision_share(path)) {
+			return _fail(TTR("Can't write the protection share in the native library."));
 		}
 		if (platform_name == "windows" || platform_name == "linux") {
 			manifest->set_value("library", "sha256", FileAccess::get_sha256(path));

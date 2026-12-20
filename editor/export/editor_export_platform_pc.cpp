@@ -194,7 +194,7 @@ Error EditorExportPlatformPC::export_project(const Ref<EditorExportPreset> &p_pr
 	}
 	if (err == OK && HEExportOptions::is_protection_enabled(p_preset)) {
 		const String pack = p_preset->get("binary_format/embed_pck") ? p_path : p_path.get_basename() + ".pck";
-		const HEExportCheck::Result result = HEExportCheck::check_export(p_path, pack, HEExportOptions::resolve_key(p_preset, p_debug), !p_debug);
+		const HEExportCheck::Result result = HEExportCheck::check_export(p_path, pack, HEExportOptions::resolve_pack_key(p_preset, p_debug), !p_debug);
 		for (const String &warning : result.warnings) {
 			add_message(EXPORT_MESSAGE_WARNING, TTR("Protection"), warning);
 		}
@@ -204,6 +204,20 @@ Error EditorExportPlatformPC::export_project(const Ref<EditorExportPreset> &p_pr
 		if (!result.errors.is_empty()) {
 			add_message(EXPORT_MESSAGE_ERROR, TTR("Protection"), TTR("Don't publish this export, it is not well protected."));
 			return ERR_INVALID_DATA;
+		}
+		if (HEExportOptions::is_library_split(p_preset, p_debug)) {
+			String library;
+			for (const char *extension : { ".scripts.dll", ".scripts.so" }) {
+				if (FileAccess::exists(p_path.get_basename() + extension)) {
+					library = p_path.get_basename() + extension;
+				}
+			}
+			const Vector<uint8_t> share = library.is_empty() ? Vector<uint8_t>() : HEPackProtection::read_library_share(library);
+			const Vector<uint8_t> combined = HEPackProtection::combine_with_share(HEExportOptions::resolve_key(p_preset, p_debug), share);
+			if (share.is_empty() || combined != HEExportOptions::resolve_pack_key(p_preset, p_debug)) {
+				add_message(EXPORT_MESSAGE_ERROR, TTR("Protection"), TTR("The key couldn't be split between the game and its native library. If the game has no scripts to compile, turn off \"Leave the Code of the Scripts Out of Release Exports\" in the Godot HE tab of the preset."));
+				return ERR_INVALID_DATA;
+			}
 		}
 		print_line("The protection of the export was checked.");
 	}

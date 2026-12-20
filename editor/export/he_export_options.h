@@ -78,6 +78,12 @@ public:
 	// Empty unless the preset is protected.
 	// Debug exports run under debuggers, so they get a key that says nothing about the one of release exports.
 	static Vector<uint8_t> resolve_key(const Ref<EditorExportPreset> &p_preset, bool p_debug);
+	// A random share stored next to the key. It goes in the native library, not the executable.
+	static Vector<uint8_t> get_share(const Ref<EditorExportPreset> &p_preset);
+	// True when the pack key is split between the executable and the native library.
+	static bool is_library_split(const Ref<EditorExportPreset> &p_preset, bool p_debug);
+	// The key the pack is encrypted with: the master key, combined with the library share when the key is split.
+	static Vector<uint8_t> resolve_pack_key(const Ref<EditorExportPreset> &p_preset, bool p_debug);
 
 	static void copy_options(const Ref<EditorExportPreset> &p_from, const Ref<EditorExportPreset> &p_to);
 	static void rename_preset(const String &p_from, const String &p_to);

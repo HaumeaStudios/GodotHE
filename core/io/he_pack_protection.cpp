@@ -68,6 +68,13 @@ volatile KeySlot key_slot = {
 	{},
 };
 
+// Marks the share slot of a native scripts library. Unlike the key slot, the marker stays after the exporter
+// fills it, because the game finds the slot by scanning the library file, where it has no address for it.
+const uint8_t share_marker[MARKER_SIZE] = {
+	0x5f, 0x48, 0x45, 0x2d, 0x53, 0x48, 0x41, 0x52, 0x45, 0x2d, 0x53, 0x4c, 0x4f, 0x54, 0x2d, 0x76,
+	0x31, 0x2a, 0xd1, 0x6b, 0x08, 0xbf, 0x93, 0x57, 0xe4, 0x12, 0x7c, 0xaa, 0x39, 0xd5, 0x60, 0x8e
+};
+
 void wipe_memory(void *p_data, size_t p_size) {
 	volatile uint8_t *data = (volatile uint8_t *)p_data;
 	for (size_t i = 0; i < p_size; i++) {
@@ -83,6 +90,37 @@ void derive_wrap(const uint8_t *p_mask_a, const uint8_t *p_mask_b, uint8_t r_wra
 	}
 	CryptoCore::sha256(material, sizeof(material), r_wrap);
 	wipe_memory(material, sizeof(material));
+}
+
+// Reads the first filled share slot of a native scripts library image, false if there is none.
+bool read_share_slot(const uint8_t *p_image, uint64_t p_size, uint8_t r_share[32]) {
+	for (uint64_t at = 0; at + sizeof(KeySlot) <= p_size;) {
+		const uint8_t *found = (const uint8_t *)memchr(p_image + at, share_marker[0], p_size - sizeof(KeySlot) - at + 1);
+		if (!found) {
+			return false;
+		}
+		at = found - p_image;
+		if (memcmp(found, share_marker, MARKER_SIZE) != 0) {
+			at++;
+			continue;
+		}
+		const KeySlot *slot = reinterpret_cast<const KeySlot *>(found);
+		uint8_t filled = 0;
+		for (int i = 0; i < 32; i++) {
+			filled |= slot->mask_a[i] | slot->mask_b[i];
+		}
+		if (filled) {
+			uint8_t wrap[32];
+			derive_wrap(slot->mask_a, slot->mask_b, wrap);
+			for (int i = 0; i < 32; i++) {
+				r_share[i] = slot->wrapped[i] ^ wrap[i];
+			}
+			wipe_memory(wrap, sizeof(wrap));
+			return true;
+		}
+		at += sizeof(KeySlot);
+	}
+	return false;
 }
 
 } // namespace
@@ -152,8 +190,69 @@ Vector<uint8_t> HEPackProtection::get_key() {
 	key.resize(KEY_SIZE);
 	if (!_read_key(key.ptrw())) {
 		key.clear();
+		return key;
+	}
+	// The library file doesn't change while the game runs, so its share is read only once.
+	static const Vector<uint8_t> share = read_library_share(guess_library_path());
+	if (!share.is_empty()) {
+		Vector<uint8_t> combined = combine_with_share(key, share);
+		wipe(key);
+		return combined;
 	}
 	return key;
+}
+
+Vector<uint8_t> HEPackProtection::combine_with_share(const Vector<uint8_t> &p_master, const Vector<uint8_t> &p_share) {
+	if (p_master.size() != KEY_SIZE || p_share.size() != KEY_SIZE) {
+		return p_master;
+	}
+	uint8_t tag[TAG_SIZE];
+	hmac_sha256(p_master, { (const uint8_t *)"he-library-split", p_share.ptr() }, { 16, (uint64_t)p_share.size() }, tag);
+	Vector<uint8_t> key;
+	key.resize(KEY_SIZE);
+	for (int i = 0; i < KEY_SIZE; i++) {
+		key.write[i] = tag[i];
+	}
+	return key;
+}
+
+Vector<uint8_t> HEPackProtection::read_library_share(const String &p_path) {
+	Vector<uint8_t> share;
+	if (p_path.is_empty()) {
+		return share;
+	}
+	const Vector<uint8_t> image = FileAccess::get_file_as_bytes(p_path);
+	if ((uint64_t)image.size() < sizeof(KeySlot)) {
+		return share;
+	}
+	uint8_t bytes[32];
+	if (read_share_slot(image.ptr(), image.size(), bytes)) {
+		share.resize(KEY_SIZE);
+		memcpy(share.ptrw(), bytes, KEY_SIZE);
+	}
+	wipe_memory(bytes, sizeof(bytes));
+	return share;
+}
+
+String HEPackProtection::guess_library_path() {
+	const String exe = OS::get_singleton()->get_executable_path();
+	if (exe.is_empty()) {
+		return String();
+	}
+	const String base = exe.get_base_dir();
+	const String stem = exe.get_file().get_basename();
+	const String candidates[] = {
+		base.path_join(stem + ".scripts.dll"),
+		base.path_join(stem + ".scripts.so"),
+		base.path_join(stem + ".scripts.dylib"),
+		base.path_join("../Frameworks").path_join(stem + ".scripts.dylib").simplify_path(),
+	};
+	for (const String &candidate : candidates) {
+		if (FileAccess::exists(candidate)) {
+			return candidate;
+		}
+	}
+	return String();
 }
 
 void HEPackProtection::wipe(Vector<uint8_t> &r_data) {
@@ -260,6 +359,58 @@ Error HEPackProtection::provision_file(const String &p_path, const Vector<uint8_
 		return err;
 	}
 	if (provision(image.ptrw(), image.size(), p_key) == 0) {
+		return ERR_FILE_UNRECOGNIZED;
+	}
+	Ref<FileAccess> file = FileAccess::open(p_path, FileAccess::READ_WRITE, &err);
+	if (err != OK) {
+		return err;
+	}
+	return file->store_buffer(image.ptr(), image.size()) ? OK : ERR_FILE_CANT_WRITE;
+}
+
+void HEPackProtection::get_library_share_marker(uint8_t r_marker[KEY_SIZE]) {
+	memcpy(r_marker, share_marker, MARKER_SIZE);
+}
+
+int HEPackProtection::provision_library_share(uint8_t *p_image, uint64_t p_size, const Vector<uint8_t> &p_share) {
+	ERR_FAIL_COND_V(p_share.size() != KEY_SIZE, 0);
+	int count = 0;
+	for (uint64_t at = 0; at + sizeof(KeySlot) <= p_size;) {
+		const uint8_t *found = (const uint8_t *)memchr(p_image + at, share_marker[0], p_size - sizeof(KeySlot) - at + 1);
+		if (!found) {
+			break;
+		}
+		at = found - p_image;
+		if (memcmp(found, share_marker, MARKER_SIZE) != 0) {
+			at++;
+			continue;
+		}
+		KeySlot *slot = reinterpret_cast<KeySlot *>(p_image + at);
+		// The marker stays: the game finds the slot by scanning the file. Only the masks and the wrapped share change.
+		uint8_t masks[64];
+		ERR_FAIL_COND_V(CryptoCore::generate_random(masks, sizeof(masks)) != OK, 0);
+		memcpy(slot->mask_a, masks, 32);
+		memcpy(slot->mask_b, masks + 32, 32);
+		uint8_t wrap[32];
+		derive_wrap(slot->mask_a, slot->mask_b, wrap);
+		for (int i = 0; i < 32; i++) {
+			slot->wrapped[i] = p_share[i] ^ wrap[i];
+		}
+		wipe_memory(wrap, sizeof(wrap));
+		wipe_memory(masks, sizeof(masks));
+		at += sizeof(KeySlot);
+		count++;
+	}
+	return count;
+}
+
+Error HEPackProtection::provision_library_share_file(const String &p_path, const Vector<uint8_t> &p_share) {
+	Error err = OK;
+	Vector<uint8_t> image = FileAccess::get_file_as_bytes(p_path, &err);
+	if (err != OK) {
+		return err;
+	}
+	if (provision_library_share(image.ptrw(), image.size(), p_share) == 0) {
 		return ERR_FILE_UNRECOGNIZED;
 	}
 	Ref<FileAccess> file = FileAccess::open(p_path, FileAccess::READ_WRITE, &err);
