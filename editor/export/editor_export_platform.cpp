@@ -2430,6 +2430,10 @@ Error EditorExportPlatform::save_pack_patch(const Ref<EditorExportPreset> &p_pre
 Error EditorExportPlatform::save_zip(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, Vector<SharedObject> *p_so_files, SaveFileFunction p_save_func) {
 	EditorProgress ep("savezip", TTR("Packing"), 102, true);
 
+	if (HEExportOptions::is_protection_enabled(p_preset)) {
+		add_message(EXPORT_MESSAGE_WARNING, TTR("Protection"), TTR("ZIP files can't be protected, and protected games don't load them. Export a PCK file instead."));
+	}
+
 	if (p_save_func == nullptr) {
 		p_save_func = _save_zip_file;
 	}

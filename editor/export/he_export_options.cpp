@@ -181,25 +181,29 @@ void HEExportOptions::set_key(const Ref<EditorExportPreset> &p_preset, const Str
 	_set(p_preset, "key", p_key.strip_edges().to_lower());
 }
 
+Vector<uint8_t> HEExportOptions::_get_project_key(const Ref<EditorExportPreset> &p_preset) {
+	const String key = get_key(p_preset);
+	ERR_FAIL_COND_V_MSG(!is_key_valid(key), Vector<uint8_t>(), "The protection key must have 64 hexadecimal digits.");
+	return key.hex_decode();
+}
+
 Vector<uint8_t> HEExportOptions::resolve_key(const Ref<EditorExportPreset> &p_preset, bool p_debug) {
 	if (!is_protection_enabled(p_preset)) {
 		return Vector<uint8_t>();
 	}
-	const String key = get_key(p_preset);
-	ERR_FAIL_COND_V_MSG(!is_key_valid(key), Vector<uint8_t>(), "The protection key must have 64 hexadecimal digits.");
-	const Vector<uint8_t> decoded = key.hex_decode();
-	return p_debug ? HEPackProtection::derive_key(decoded, "he-debug-export") : decoded;
+	const Vector<uint8_t> key = _get_project_key(p_preset);
+	if (key.is_empty()) {
+		return key;
+	}
+	if (p_debug) {
+		return HEPackProtection::derive_key(key, "he-debug-export");
+	}
+	return is_library_split(p_preset, p_debug) ? HEPackProtection::derive_key(key, "he-split-executable") : key;
 }
 
 Vector<uint8_t> HEExportOptions::get_share(const Ref<EditorExportPreset> &p_preset) {
-	String share = _get(p_preset, "share", String());
-	if (!is_key_valid(share)) {
-		const Vector<uint8_t> generated = HEPackProtection::generate_key();
-		ERR_FAIL_COND_V_MSG(generated.is_empty(), Vector<uint8_t>(), "Can't generate a protection share.");
-		share = String::hex_encode_buffer(generated.ptr(), generated.size());
-		_set(p_preset, "share", share);
-	}
-	return share.hex_decode();
+	const Vector<uint8_t> key = _get_project_key(p_preset);
+	return key.is_empty() ? key : HEPackProtection::derive_key(key, "he-split-library");
 }
 
 bool HEExportOptions::is_library_split(const Ref<EditorExportPreset> &p_preset, bool p_debug) {

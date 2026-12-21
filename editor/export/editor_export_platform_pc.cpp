@@ -396,7 +396,7 @@ Error EditorExportPlatformPC::prepare_template(const Ref<EditorExportPreset> &p_
 			add_message(EXPORT_MESSAGE_ERROR, TTR("Protection"), TTR("The protection key is not valid."));
 			return ERR_INVALID_DATA;
 		}
-		err = HEPackProtection::provision_file(p_path, key);
+		err = HEPackProtection::provision_file(p_path, key, HEExportOptions::is_library_split(p_preset, p_debug));
 		if (err != OK) {
 			// Never ship an executable which can't read its own pack, or one that looks protected and is not.
 			da->remove(p_path);

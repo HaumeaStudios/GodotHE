@@ -32,6 +32,7 @@
 
 #include "core/crypto/crypto_core.h"
 #include "core/error/error_macros.h"
+#include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/marshalls.h"
 #include "core/os/os.h"
@@ -51,6 +52,7 @@ namespace {
 
 constexpr int MARKER_SIZE = 32;
 constexpr int MARKER_VERSION_AT = 14;
+constexpr uint8_t SLOT_SPLIT = 1; // In the first byte of a filled slot, the rest of its marker is random.
 
 struct KeySlot {
 	uint8_t marker[MARKER_SIZE];
@@ -195,14 +197,18 @@ Vector<uint8_t> HEPackProtection::get_key() {
 		key.clear();
 		return key;
 	}
+	if (!(key_slot.marker[0] & SLOT_SPLIT)) {
+		return key;
+	}
 	// The library file doesn't change while the game runs, so its share is read only once.
 	static const Vector<uint8_t> share = read_library_share(guess_library_path());
+	Vector<uint8_t> combined;
 	if (!share.is_empty()) {
-		Vector<uint8_t> combined = combine_with_share(key, share);
-		wipe(key);
-		return combined;
+		combined = combine_with_share(key, share);
 	}
-	return key;
+	wipe(key);
+	ERR_FAIL_COND_V_MSG(combined.is_empty(), combined, "The library with the scripts of the game is missing or damaged.");
+	return combined;
 }
 
 Vector<uint8_t> HEPackProtection::combine_with_share(const Vector<uint8_t> &p_master, const Vector<uint8_t> &p_share) {
@@ -242,20 +248,31 @@ String HEPackProtection::guess_library_path() {
 	if (exe.is_empty()) {
 		return String();
 	}
-	const String base = exe.get_base_dir();
-	const String stem = exe.get_file().get_basename();
-	const String candidates[] = {
-		base.path_join(stem + ".scripts.dll"),
-		base.path_join(stem + ".scripts.so"),
-		base.path_join(stem + ".scripts.dylib"),
-		base.path_join("../Frameworks").path_join(stem + ".scripts.dylib").simplify_path(),
-	};
-	for (const String &candidate : candidates) {
-		if (FileAccess::exists(candidate)) {
-			return candidate;
+#if defined(MACOS_ENABLED)
+	const String folder = exe.get_base_dir().path_join("../Frameworks").simplify_path();
+	const String suffix = ".scripts.dylib";
+#elif defined(WINDOWS_ENABLED)
+	const String folder = exe.get_base_dir();
+	const String suffix = ".scripts.dll";
+#else
+	const String folder = exe.get_base_dir();
+	const String suffix = ".scripts.so";
+#endif
+	const String expected = folder.path_join(exe.get_file().get_basename() + suffix);
+	if (FileAccess::exists(expected)) {
+		return expected;
+	}
+	// The library is named after the exported file. The executable isn't on macOS, nor when somebody renames it.
+	String found;
+	for (const String &file : DirAccess::get_files_at(folder)) {
+		if (file.ends_with(suffix)) {
+			if (!found.is_empty()) {
+				return String();
+			}
+			found = folder.path_join(file);
 		}
 	}
-	return String();
+	return found;
 }
 
 void HEPackProtection::wipe(Vector<uint8_t> &r_data) {
@@ -343,7 +360,7 @@ HEPackProtection::TemplateKind HEPackProtection::identify_template(const uint8_t
 	return kind;
 }
 
-int HEPackProtection::provision(uint8_t *p_image, uint64_t p_size, const Vector<uint8_t> &p_key) {
+int HEPackProtection::provision(uint8_t *p_image, uint64_t p_size, const Vector<uint8_t> &p_key, bool p_split) {
 	ERR_FAIL_COND_V(p_key.size() != KEY_SIZE, 0);
 	uint8_t marker[MARKER_SIZE];
 	for (int i = 0; i < MARKER_SIZE; i++) {
@@ -365,6 +382,7 @@ int HEPackProtection::provision(uint8_t *p_image, uint64_t p_size, const Vector<
 		KeySlot slot;
 		// Fresh masks each time: two exports of a project do not share these bytes.
 		ERR_FAIL_COND_V(CryptoCore::generate_random((uint8_t *)&slot, sizeof(slot)) != OK, 0);
+		slot.marker[0] = p_split ? (slot.marker[0] | SLOT_SPLIT) : (slot.marker[0] & ~SLOT_SPLIT);
 		uint8_t wrap[32];
 		derive_wrap(slot.mask_a, slot.mask_b, wrap);
 		for (int i = 0; i < 32; i++) {
@@ -377,13 +395,13 @@ int HEPackProtection::provision(uint8_t *p_image, uint64_t p_size, const Vector<
 	return count;
 }
 
-Error HEPackProtection::provision_file(const String &p_path, const Vector<uint8_t> &p_key) {
+Error HEPackProtection::provision_file(const String &p_path, const Vector<uint8_t> &p_key, bool p_split) {
 	Error err = OK;
 	Vector<uint8_t> image = FileAccess::get_file_as_bytes(p_path, &err);
 	if (err != OK) {
 		return err;
 	}
-	if (provision(image.ptrw(), image.size(), p_key) == 0) {
+	if (provision(image.ptrw(), image.size(), p_key, p_split) == 0) {
 		return ERR_FILE_UNRECOGNIZED;
 	}
 	Ref<FileAccess> file = FileAccess::open(p_path, FileAccess::READ_WRITE, &err);

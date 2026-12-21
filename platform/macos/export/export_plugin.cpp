@@ -2301,7 +2301,7 @@ Error EditorExportPlatformMacOS::export_project(const Ref<EditorExportPreset> &p
 
 		if (HEExportOptions::is_protection_enabled(p_preset) && file.get_file().begins_with("godot_macos_")) {
 			const Vector<uint8_t> key = HEExportOptions::resolve_key(p_preset, p_debug);
-			if (key.is_empty() || HEPackProtection::provision(data.ptrw(), data.size(), key) == 0) {
+			if (key.is_empty() || HEPackProtection::provision(data.ptrw(), data.size(), key, HEExportOptions::is_library_split(p_preset, p_debug)) == 0) {
 				add_message(EXPORT_MESSAGE_ERROR, TTR("Protection"), TTR("Protected exports need a Godot HE export template and a valid key. Use them, or turn off \"Protect Exported Game\" in the Godot HE tab of the preset."));
 				err = ERR_INVALID_DATA;
 				break;

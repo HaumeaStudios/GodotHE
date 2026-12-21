@@ -45,8 +45,8 @@ public:
 	// True in a protected game: only authenticated packs load and settings can't be overridden.
 	static bool is_active();
 	static bool is_debugger_attached();
-	// The pack key: the master key of the slot, combined with the share of the native library when it has one,
-	// so the executable alone can't open the pack.
+	// The pack key: the master key of the slot, combined with the share of the native library if the slot says
+	// that it is split, so the executable alone can't open the pack.
 	static Vector<uint8_t> get_key();
 
 	// The pack key of a master key and a library share. The share, when present, is in the native scripts library,
@@ -75,8 +75,8 @@ public:
 
 	static Vector<uint8_t> generate_key();
 	// Fills every slot found in a template (universal binaries have one per architecture) and returns how many there were.
-	static int provision(uint8_t *p_image, uint64_t p_size, const Vector<uint8_t> &p_key);
-	static Error provision_file(const String &p_path, const Vector<uint8_t> &p_key);
+	static int provision(uint8_t *p_image, uint64_t p_size, const Vector<uint8_t> &p_key, bool p_split = false);
+	static Error provision_file(const String &p_path, const Vector<uint8_t> &p_key, bool p_split = false);
 
 	// The bytes the generated native library carries, so the exporter can find the empty share slot to fill.
 	static void get_library_share_marker(uint8_t r_marker[KEY_SIZE]);

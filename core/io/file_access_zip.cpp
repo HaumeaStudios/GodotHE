@@ -33,6 +33,7 @@
 #include "file_access_zip.h"
 
 #include "core/io/file_access.h"
+#include "core/io/he_pack_protection.h"
 
 extern "C" {
 
@@ -151,6 +152,10 @@ bool ZipArchive::try_open_pack(const String &p_path, bool p_replace_files, uint6
 	if (p_path.get_extension().nocasecmp_to("zip") != 0 && p_path.get_extension().nocasecmp_to("pcz") != 0) {
 		return false;
 	}
+
+#ifndef TOOLS_ENABLED
+	ERR_FAIL_COND_V_MSG(HEPackProtection::is_active(), false, vformat("This game only loads its own protected packs: \"%s\".", p_path));
+#endif
 
 	zlib_filefunc_def io;
 	memset(&io, 0, sizeof(io));

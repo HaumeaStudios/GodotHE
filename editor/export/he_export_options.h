@@ -39,6 +39,7 @@ class HEExportOptions {
 	static String _get_config_path();
 	static Variant _get(const Ref<EditorExportPreset> &p_preset, const String &p_option, const Variant &p_default);
 	static void _set(const Ref<EditorExportPreset> &p_preset, const String &p_option, const Variant &p_value);
+	static Vector<uint8_t> _get_project_key(const Ref<EditorExportPreset> &p_preset);
 
 public:
 	static constexpr const char *ENV_PROTECT = "GODOT_HE_PROTECT";
@@ -75,10 +76,11 @@ public:
 	static void set_key(const Ref<EditorExportPreset> &p_preset, const String &p_key);
 	static bool is_key_valid(const String &p_key);
 
-	// Empty unless the preset is protected.
+	// The key of the executable, empty unless the preset is protected.
 	// Debug exports run under debuggers, so they get a key that says nothing about the one of release exports.
 	static Vector<uint8_t> resolve_key(const Ref<EditorExportPreset> &p_preset, bool p_debug);
-	// A random share stored next to the key. It goes in the native library, not the executable.
+	// The half of a split key that goes in the native library. Both halves are derived from the key of the preset,
+	// so a copy of it is enough for patches, and neither half says anything about the other.
 	static Vector<uint8_t> get_share(const Ref<EditorExportPreset> &p_preset);
 	// True when the pack key is split between the executable and the native library.
 	static bool is_library_split(const Ref<EditorExportPreset> &p_preset, bool p_debug);
