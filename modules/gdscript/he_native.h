@@ -44,8 +44,10 @@ class GDScriptInstance;
 // and with the same tables. The simple instructions are written in the generated code and the rest are
 // calls to the operations of the engine (`he_native_ops.cpp`), so a whole call never needs the VM.
 //
-// When an instruction can't be done, which means an error in the script, the function stops before it has
-// any effect and the VM takes the same stack from there, so errors are always reported by the VM.
+// When an instruction can't be done, which means an error in the script, the function stops with the operands
+// as they were. In debug builds the VM takes the same stack from there and does the instruction again to
+// report the error, so the code of the user that failed inside of it (like `_set()`) runs twice. In release
+// builds the function ends.
 //
 // Functions are matched by a hash of their byte-code: code which is not exactly the same stays in the VM.
 class HEGDScriptNative {

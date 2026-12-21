@@ -40,7 +40,8 @@
 #include "scene/scene_string_names.h"
 
 // What the instructions do outside of the VM. They have to be kept like the ones in `gdscript_vm.cpp`, but
-// instead of making errors they return `VM_GOES_ON` before having any effect.
+// instead of making errors they use `VM_GOES_ON`, with the operands as they were, so that the VM can do them
+// again. If the error comes from code of the user, like a `_set()` that returns `false`, that code runs twice.
 
 #define OPERATION(m_name) static int32_t m_name(Context *c, int32_t p_ip, uint8_t **p_operands)
 #define VALUE(m_index) (reinterpret_cast<Variant *>(p_operands[m_index]))
@@ -64,32 +65,49 @@
 		return HEGDScriptNative::RESULT_ERROR; \
 	}
 
-struct HECallTimer {
-	HEGDScriptNative::Context *context;
-	uint64_t start = 0;
-	bool active;
-
-	HECallTimer(HEGDScriptNative::Context *p_context, bool p_active) :
-			context(p_context), active(p_active) {
-		if (active) {
-			start = OS::get_singleton()->get_ticks_usec();
-		}
-	}
-	~HECallTimer() {
-		if (active) {
-			context->call_time += OS::get_singleton()->get_ticks_usec() - start;
-		}
-	}
-};
-#define TIME_CALL HECallTimer timer(c, GDScriptLanguage::get_singleton()->profiling)
+#define METHOD_CALL_STARTS const uint64_t start_time = start_method_call()
+#define METHOD_CALL_ENDS end_method_call(c, start_time, method)
 #else
-#define TIME_CALL
+#define METHOD_CALL_STARTS
+#define METHOD_CALL_ENDS
 #endif
 
 struct HEGDScriptNativeOperations {
 	using Context = HEGDScriptNative::Context;
 	using F = GDScriptFunction;
 
+#ifdef DEBUG_ENABLED
+	// Zero if native calls are not profiled.
+	static _FORCE_INLINE_ uint64_t start_method_call() {
+		const GDScriptLanguage *language = GDScriptLanguage::get_singleton();
+		return unlikely(language->profiling && language->profile_native_calls) ? OS::get_singleton()->get_ticks_usec() : 0;
+	}
+
+	static void end_method_call(Context *c, uint64_t p_start, const MethodBind *p_method) {
+		if (likely(p_start == 0)) {
+			return;
+		}
+		const uint64_t time = OS::get_singleton()->get_ticks_usec() - p_start;
+		c->function->_profile_native_call(time, p_method->get_name(), p_method->get_instance_class());
+		c->call_time += time;
+	}
+
+	static void end_call(Context *c, uint64_t p_start, const Variant *p_base, const StringName &p_name) {
+		const uint64_t time = OS::get_singleton()->get_ticks_usec() - p_start;
+		c->call_time += time;
+		const Object *object = GDScriptLanguage::get_singleton()->profile_native_calls ? p_base->get_validated_object() : nullptr;
+		if (!object || p_name == CoreStringName(call)) {
+			return;
+		}
+		const StringName &class_name = object->get_class_name();
+		if (!(p_name == SNAME("new") && class_name == GDScript::get_class_static()) && ClassDB::has_method(class_name, p_name, false)) {
+			c->function->_profile_native_call(time, p_name, class_name);
+		}
+	}
+#endif
+
+	// The VM checks if the object was freed to use its properties, but in release builds not to call its methods.
+	template <bool VALIDATED>
 	static _FORCE_INLINE_ GDScriptInstance *get_instance(const Context *c, const Variant *p_value) {
 		if (p_value == reinterpret_cast<const Variant *>(c->memory[0]) + F::ADDR_STACK_SELF) {
 			return c->instance;
@@ -97,11 +115,7 @@ struct HEGDScriptNativeOperations {
 		if (p_value->get_type() != Variant::OBJECT) {
 			return nullptr;
 		}
-#ifdef DEBUG_ENABLED
-		Object *object = p_value->get_validated_object();
-#else
-		Object *object = const_cast<Object *>(*VariantInternal::get_object(p_value));
-#endif
+		Object *object = VALIDATED ? p_value->get_validated_object() : const_cast<Object *>(*VariantInternal::get_object(p_value));
 		ScriptInstance *instance = object ? object->get_script_instance() : nullptr;
 		if (!instance || instance->get_language() != GDScriptLanguage::get_singleton() || instance->is_placeholder()) {
 			return nullptr;
@@ -136,16 +150,27 @@ struct HEGDScriptNativeOperations {
 	OPERATION(evaluate) {
 		bool valid = false;
 		Variant result;
-		Variant::evaluate(Variant::Operator(CODE(4)), *VALUE(0), *VALUE(1), result, valid);
+		const Variant::Operator op = Variant::Operator(CODE(4));
+		Variant::evaluate(op, *VALUE(0), *VALUE(1), result, valid);
+#ifdef DEBUG_ENABLED
 		if (!valid) {
 			VM_GOES_ON;
 		}
+#else
+		// Types without the operator give null, like in the VM once it has cached other types.
+		const Variant::Type left = VALUE(0)->get_type();
+		const Variant::Type right = VALUE(1)->get_type();
+		const Variant::ValidatedOperatorEvaluator evaluator = valid ? nullptr : Variant::get_validated_operator_evaluator(op, left, right);
+		if (evaluator) {
+			if (op == Variant::OP_DIVIDE || (op == Variant::OP_MODULE && left != Variant::STRING && left != Variant::STRING_NAME)) {
+				VM_GOES_ON; // By zero, which would crash.
+			}
+			// The VM ignores the error, for example in the format of a string.
+			VariantInternal::initialize(&result, Variant::get_operator_return_type(op, left, right));
+			evaluator(VALUE(0), VALUE(1), &result);
+		}
+#endif
 		*VALUE(2) = std::move(result);
-		NEXT;
-	}
-
-	OPERATION(type_test_builtin) {
-		*VALUE(0) = VALUE(1)->get_type() == CODE(3);
 		NEXT;
 	}
 
@@ -235,7 +260,7 @@ struct HEGDScriptNativeOperations {
 	OPERATION(set_named) {
 		const StringName &name = NAME(CODE(3));
 		const Variant *value = VALUE(1);
-		GDScriptInstance *instance = get_instance(c, VALUE(0));
+		GDScriptInstance *instance = get_instance<true>(c, VALUE(0));
 		if (instance) {
 			const GDScript::MemberInfo *member = instance->script->member_indices.getptr(name);
 			if (member && !member->setter) {
@@ -258,7 +283,7 @@ struct HEGDScriptNativeOperations {
 
 	OPERATION(get_named) {
 		const StringName &name = NAME(CODE(3));
-		const GDScriptInstance *instance = get_instance(c, VALUE(0));
+		const GDScriptInstance *instance = get_instance<true>(c, VALUE(0));
 		if (instance) {
 			const GDScript::MemberInfo *member = instance->script->member_indices.getptr(name);
 			if (member && !member->getter) {
@@ -399,16 +424,18 @@ struct HEGDScriptNativeOperations {
 		if (source->operator Object *() && !source->get_validated_object()) {
 			VM_GOES_ON;
 		}
-#endif
 		Callable::CallError error;
 		Variant result;
 		Variant::construct(Variant::Type(CODE(3)), result, &source, 1, error);
-#ifdef DEBUG_ENABLED
 		if (error.error != Callable::CallError::CALL_OK) {
 			VM_GOES_ON;
 		}
-#endif
 		*VALUE(1) = std::move(result);
+#else
+		// If it fails the target has to keep its type, since it can be a typed temporary.
+		Callable::CallError error;
+		Variant::construct(Variant::Type(CODE(3)), *VALUE(1), &source, 1, error);
+#endif
 		NEXT;
 	}
 
@@ -449,14 +476,17 @@ struct HEGDScriptNativeOperations {
 	OPERATION(construct) {
 		const int count = EXTRA(1);
 		Callable::CallError error;
+#ifdef DEBUG_ENABLED
 		Variant result;
 		Variant::construct(Variant::Type(EXTRA(2)), result, ARGUMENTS, count, error);
-#ifdef DEBUG_ENABLED
 		if (error.error != Callable::CallError::CALL_OK) {
 			VM_GOES_ON;
 		}
-#endif
 		*VALUE(count) = std::move(result);
+#else
+		// See `cast_to_builtin`.
+		Variant::construct(Variant::Type(EXTRA(2)), *VALUE(count), ARGUMENTS, count, error);
+#endif
 		NEXT;
 	}
 
@@ -516,11 +546,10 @@ struct HEGDScriptNativeOperations {
 		const int count = EXTRA(1);
 		const StringName &name = NAME(EXTRA(2));
 		Variant *base = VALUE(count);
-		TIME_CALL;
 
 		Callable::CallError error;
 #ifndef DEBUG_ENABLED
-		GDScriptInstance *instance = get_instance(c, base);
+		GDScriptInstance *instance = get_instance<false>(c, base);
 		if (instance && name != SceneStringName(_ready) && name != CoreStringName(free_)) {
 			const GDScript *script = instance->script.ptr();
 			while (script) {
@@ -544,11 +573,16 @@ struct HEGDScriptNativeOperations {
 		Variant result;
 #ifdef DEBUG_ENABLED
 		const Variant::Type base_type = base->get_type();
+		const bool profiling = GDScriptLanguage::get_singleton()->profiling;
+		const uint64_t start_time = profiling ? OS::get_singleton()->get_ticks_usec() : 0;
 #endif
 		base->callp(name, ARGUMENTS, count, result, error);
 #ifdef DEBUG_ENABLED
 		if (unlikely(error.error != Callable::CallError::CALL_OK)) {
 			VM_GOES_ON;
+		}
+		if (unlikely(profiling)) {
+			end_call(c, start_time, base, name);
 		}
 #endif
 		if (opcode == F::OPCODE_CALL) {
@@ -595,7 +629,7 @@ struct HEGDScriptNativeOperations {
 		const int count = EXTRA(1);
 		const MethodBind *method = c->function->_methods_ptr[EXTRA(2)];
 		GET_CALL_OBJECT(VALUE(count));
-		TIME_CALL;
+		METHOD_CALL_STARTS;
 		Callable::CallError error;
 		Variant result = method->call(object, ARGUMENTS, count, error);
 #ifdef DEBUG_ENABLED
@@ -603,6 +637,7 @@ struct HEGDScriptNativeOperations {
 			VM_GOES_ON;
 		}
 #endif
+		METHOD_CALL_ENDS;
 		if (CODE(0) == F::OPCODE_CALL_METHOD_BIND_RET) {
 			*VALUE(count + 1) = std::move(result);
 		}
@@ -613,19 +648,19 @@ struct HEGDScriptNativeOperations {
 		const int count = EXTRA(1);
 		const MethodBind *method = c->function->_methods_ptr[EXTRA(2)];
 		GET_CALL_OBJECT(VALUE(count));
-		TIME_CALL;
+		METHOD_CALL_STARTS;
 		Variant *result = VALUE(count + 1);
 		if (CODE(0) == F::OPCODE_CALL_METHOD_BIND_VALIDATED_NO_RETURN) {
 			VariantInternal::initialize(result, Variant::NIL);
 			result = nullptr;
 		}
 		method->validated_call(object, ARGUMENTS, result);
+		METHOD_CALL_ENDS;
 		NEXT;
 	}
 
 	OPERATION(call_builtin_static) {
 		const int count = EXTRA(3);
-		TIME_CALL;
 		Callable::CallError error;
 		Variant::call_static(Variant::Type(EXTRA(1)), NAME(EXTRA(2)), ARGUMENTS, count, *VALUE(count), error);
 #ifdef DEBUG_ENABLED
@@ -638,25 +673,29 @@ struct HEGDScriptNativeOperations {
 
 	OPERATION(call_native_static) {
 		const int count = EXTRA(2);
-		TIME_CALL;
+		const MethodBind *method = c->function->_methods_ptr[EXTRA(1)];
+		METHOD_CALL_STARTS;
 		Callable::CallError error;
-		Variant result = c->function->_methods_ptr[EXTRA(1)]->call(nullptr, ARGUMENTS, count, error);
+		Variant result = method->call(nullptr, ARGUMENTS, count, error);
 		if (error.error != Callable::CallError::CALL_OK) {
 			VM_GOES_ON;
 		}
+		METHOD_CALL_ENDS;
 		*VALUE(count) = std::move(result);
 		NEXT;
 	}
 
 	OPERATION(call_native_static_validated) {
 		const int count = EXTRA(1);
-		TIME_CALL;
+		const MethodBind *method = c->function->_methods_ptr[EXTRA(2)];
+		METHOD_CALL_STARTS;
 		Variant *result = VALUE(count);
 		if (CODE(0) == F::OPCODE_CALL_NATIVE_STATIC_VALIDATED_NO_RETURN) {
 			VariantInternal::initialize(result, Variant::NIL);
 			result = nullptr;
 		}
-		c->function->_methods_ptr[EXTRA(2)]->validated_call(nullptr, ARGUMENTS, result);
+		method->validated_call(nullptr, ARGUMENTS, result);
+		METHOD_CALL_ENDS;
 		NEXT;
 	}
 
@@ -687,7 +726,6 @@ struct HEGDScriptNativeOperations {
 	OPERATION(call_self_base) {
 		const int count = EXTRA(1);
 		const StringName &name = NAME(EXTRA(2));
-		TIME_CALL;
 		Callable::CallError error;
 		error.error = Callable::CallError::CALL_OK;
 
@@ -1150,7 +1188,6 @@ struct HEGDScriptNativeOperations {
 	OPERATION(iterate_begin_object) {
 		Variant *state = VALUE(0);
 		GET_CALL_OBJECT(VALUE(1));
-		TIME_CALL;
 		Array reference = { Variant() };
 		VariantInternal::initialize(state, Variant::ARRAY);
 		*VariantInternal::get_array(state) = reference;
@@ -1173,7 +1210,6 @@ struct HEGDScriptNativeOperations {
 	OPERATION(iterate_object) {
 		Variant *state = VALUE(0);
 		GET_CALL_OBJECT(VALUE(1));
-		TIME_CALL;
 		Callable::CallError error;
 		const Variant has_next = object->callp(CoreStringName(_iter_next), const_cast<const Variant **>(&state), 1, error);
 #ifdef DEBUG_ENABLED
@@ -1215,7 +1251,6 @@ const HEGDScriptNative::Operation *HEGDScriptNative::_get_operations(uint32_t &r
 	}
 
 	operations[F::OPCODE_OPERATOR] = O::evaluate;
-	operations[F::OPCODE_TYPE_TEST_BUILTIN] = O::type_test_builtin;
 	operations[F::OPCODE_TYPE_TEST_ARRAY] = O::type_test_array;
 	operations[F::OPCODE_TYPE_TEST_DICTIONARY] = O::type_test_dictionary;
 	operations[F::OPCODE_TYPE_TEST_NATIVE] = O::type_test_native;
@@ -1460,8 +1495,6 @@ Variant GDScriptFunction::_call_native(GDScriptInstance *p_instance, const Varia
 	const bool profiling = language->profiling;
 	if (profiling) {
 		start_time = OS::get_singleton()->get_ticks_usec();
-		profile.call_count.increment();
-		profile.frame_call_count.increment();
 	}
 #endif
 
@@ -1481,7 +1514,26 @@ Variant GDScriptFunction::_call_native(GDScriptInstance *p_instance, const Varia
 	}
 #endif
 
+#ifdef DEBUG_ENABLED
+	if (profiling) {
+		if (outcome != HEGDScriptNative::RESULT_VM) { // The VM counts the call too.
+			profile.call_count.increment();
+			profile.frame_call_count.increment();
+		}
+		const uint64_t time = OS::get_singleton()->get_ticks_usec() - start_time;
+		const uint64_t self_time = time - MIN(time, context.call_time);
+		profile.total_time.add(time);
+		profile.self_time.add(self_time);
+		profile.frame_total_time.add(time);
+		profile.frame_self_time.add(self_time);
+		if (Thread::is_main_thread()) {
+			language->script_frame_time += self_time;
+		}
+	}
+#endif
+
 	if (unlikely(outcome == HEGDScriptNative::RESULT_VM)) {
+		const Variant self = stack[ADDR_STACK_SELF]; // It can be the last reference to the instance.
 		language->exit_function();
 		HEGDScriptNative::call_depth--;
 		stack[ADDR_STACK_SELF].~Variant();
@@ -1494,20 +1546,6 @@ Variant GDScriptFunction::_call_native(GDScriptInstance *p_instance, const Varia
 		frame.default_argument = context.default_argument;
 		return _call_vm(p_instance, nullptr, 0, r_err, p_state, &frame);
 	}
-
-#ifdef DEBUG_ENABLED
-	if (profiling) {
-		const uint64_t time = OS::get_singleton()->get_ticks_usec() - start_time;
-		const uint64_t self_time = time - MIN(time, context.call_time);
-		profile.total_time.add(time);
-		profile.self_time.add(self_time);
-		profile.frame_total_time.add(time);
-		profile.frame_self_time.add(self_time);
-		if (Thread::is_main_thread()) {
-			language->script_frame_time += self_time;
-		}
-	}
-#endif
 
 	if (p_state && !context.awaited) {
 		// The function has ended after waiting, so what waits for it can go on. See the end of the VM.

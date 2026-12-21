@@ -39,11 +39,16 @@
 #if defined(WINDOWS_ENABLED)
 #include <windows.h>
 #elif defined(UNIX_ENABLED) && !defined(WEB_ENABLED)
+#include <unistd.h>
+
 #include <csignal>
 #include <cstdlib>
 #endif
 
 #if defined(WINDOWS_ENABLED) || (defined(UNIX_ENABLED) && !defined(WEB_ENABLED))
+// The report can wait forever for a lock that was taken when the game crashed.
+static constexpr int REPORT_TIMEOUT_SECONDS = 5;
+
 static void _print_report() {
 	static SafeFlag reported;
 	if (reported.is_set()) {
@@ -62,8 +67,23 @@ static void _print_report() {
 #endif
 
 #if defined(WINDOWS_ENABLED)
+static SafeFlag report_finished;
+
+static DWORD WINAPI _end_if_stuck(LPVOID p_data) {
+	Sleep(REPORT_TIMEOUT_SECONDS * 1000);
+	if (!report_finished.is_set()) {
+		TerminateProcess(GetCurrentProcess(), EXIT_FAILURE);
+	}
+	return 0;
+}
+
 static LONG WINAPI _handle_exception(EXCEPTION_POINTERS *p_exception) {
+	HANDLE thread = CreateThread(nullptr, 0, _end_if_stuck, nullptr, 0, nullptr);
+	if (thread) {
+		CloseHandle(thread);
+	}
 	_print_report();
+	report_finished.set();
 	return EXCEPTION_CONTINUE_SEARCH;
 }
 
@@ -79,7 +99,10 @@ static struct sigaction previous_actions[NSIG];
 static void _handle_signal(int p_signal) {
 	// The next time it goes to who handled it before, which is usually the system.
 	sigaction(p_signal, &previous_actions[p_signal], nullptr);
+	signal(SIGALRM, SIG_DFL);
+	alarm(REPORT_TIMEOUT_SECONDS);
 	_print_report();
+	alarm(0);
 	raise(p_signal);
 }
 
