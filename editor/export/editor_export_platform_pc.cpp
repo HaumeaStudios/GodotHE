@@ -191,7 +191,9 @@ Error EditorExportPlatformPC::export_project(const Ref<EditorExportPreset> &p_pr
 		err = modify_template(p_preset, p_debug, p_path, p_flags);
 	}
 	if (err == OK) {
+		executable_path = p_path;
 		err = export_project_data(p_preset, p_debug, p_path, p_flags);
+		executable_path = String();
 	}
 	if (err == OK && HEExportOptions::is_protection_enabled(p_preset)) {
 		const String pack = p_preset->get("binary_format/embed_pck") ? p_path : p_path.get_basename() + ".pck";

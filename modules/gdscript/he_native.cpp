@@ -681,9 +681,10 @@ void HEGDScriptNative::load_exported_library() {
 		WARN_PRINT("The native scripts library is missing.");
 		return;
 	}
-	// On macOS it can be signed after the export.
+	// It isn't there if the library is signed after the export.
 #ifndef MACOS_ENABLED
-	ERR_FAIL_COND_MSG(FileAccess::get_sha256(path) != String(manifest->get_value("library", "sha256", String())), "The native scripts library doesn't belong to this game.");
+	const String sha256 = manifest->get_value("library", "sha256", String());
+	ERR_FAIL_COND_MSG(!sha256.is_empty() && FileAccess::get_sha256(path) != sha256, "The native scripts library doesn't belong to this game.");
 #endif
 #endif
 	if (load_library(path, id) == OK) {

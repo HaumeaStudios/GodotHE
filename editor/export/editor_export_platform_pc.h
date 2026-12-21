@@ -43,6 +43,7 @@ private:
 	String os_name;
 
 	int chmod_flags = -1;
+	String executable_path; // While the project is exported.
 
 	Error _unzip_debugsymbols(Ref<DirAccess> &p_da, const String &p_path, const String &p_symbols_path, const String &p_zip_path);
 	bool _copy_debugsymbols(Ref<DirAccess> &p_da, const String &p_path, const String &p_symbols_path, Error &r_err);
@@ -75,6 +76,10 @@ public:
 	void add_platform_feature(const String &p_feature);
 	virtual void get_platform_features(List<String> *r_features) const override;
 	virtual void resolve_platform_feature_priorities(const Ref<EditorExportPreset> &p_preset, HashSet<String> &p_features) override;
+
+	// The path of the plugins is the one of the ZIP file when the game is exported in one, like when only a pack is
+	// exported. Empty in the latter case.
+	const String &get_executable_path() const { return executable_path; }
 
 	int get_chmod_flags() const;
 	void set_chmod_flags(int p_flags);

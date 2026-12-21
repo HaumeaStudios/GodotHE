@@ -139,11 +139,12 @@ public:
 	static PackedStringArray find_built_in_scripts(const String &p_path);
 
 	// The byte-code is only useful to compare the native code with the VM.
-	Error write_data(const LocalVector<Ref<GDScript>> &p_scripts, bool p_with_byte_code, Vector<uint8_t> &r_data, String &r_error) const;
+	// The hashes of the scripts are zero, which disables the check, until they are written in their positions.
+	Error write_data(const LocalVector<Ref<GDScript>> &p_scripts, bool p_with_byte_code, Vector<uint8_t> &r_data, String &r_error, HashMap<String, uint32_t> *r_hash_positions = nullptr) const;
 
 	// With `Options::only_native`.
 	static String get_data_path(const String &p_output) { return p_output.get_basename() + ".data"; }
-	static String get_outlines_path(const String &p_output) { return p_output.get_basename() + ".outlines"; } // Dictionary of texts by path.
+	static String get_outlines_path(const String &p_output) { return p_output.get_basename() + ".outlines"; } // Dictionary by path, with the tokens of the files and the text of the built-in scripts.
 
 	// Compiles scripts in another process and shows the progress. Returns `ERR_SKIP` if it's canceled.
 	// The result has the keys that `run_request` writes.

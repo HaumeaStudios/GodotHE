@@ -45,17 +45,21 @@ class HENativeExportPlugin : public EditorExportPlugin {
 	bool only_native = false;
 	bool lines = false;
 	bool release = true;
+	bool is_pack = false; // Without an executable.
+	bool prepared = false;
+	HashSet<String> features;
 	String export_path;
 	String failure;
 	String platform_name;
 	String architectures; // Separated by commas.
 	bool universal = false;
 	String library_name;
-	Dictionary outlines; // By path.
+	Dictionary outlines; // By path. See `HENativeCompiler::get_outlines_path`.
 	HashMap<String, PackedStringArray> built_in_scripts; // By the file they are in.
 
 	void _add_message(EditorExportPlatform::ExportMessageType p_type, const String &p_message);
 	Error _fail(const String &p_message, bool p_canceled = false);
+	void _prepare();
 	Error _compile(const PackedStringArray &p_scripts);
 	bool _is_template_supported() const;
 	// Merges the libraries of the architectures when the platform wants a single one. Empty if it fails.

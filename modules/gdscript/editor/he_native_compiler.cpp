@@ -34,6 +34,7 @@
 #include "../gdscript_cache.h"
 #include "../gdscript_compiler.h"
 #include "../gdscript_function.h"
+#include "../gdscript_tokenizer_buffer.h"
 #include "../he_native_data.h"
 #include "he_native_toolchain.h"
 #include "he_script_outline.h"
@@ -44,6 +45,7 @@
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/he_pack_protection.h"
+#include "core/io/marshalls.h"
 #include "core/io/resource_loader.h"
 #include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
@@ -685,7 +687,7 @@ String HENativeCompiler::_write_instruction(const GDScriptFunction *p_function, 
 		case F::OPCODE_ASSERT:
 			return vformat("if(!truth(%s)) VM(%d)", pointer(1), ip);
 		case F::OPCODE_BREAKPOINT:
-			return String();
+			return vformat("VM(%d)", ip);
 		case F::OPCODE_LINE:
 			return vformat("c->line=%d;", code[1]);
 		case F::OPCODE_END:
@@ -1042,7 +1044,20 @@ String HENativeCompiler::get_library_path(const Options &p_options, const String
 }
 
 static bool _can_build(const String &p_compiler, const String &p_platform, const String &p_architecture) {
-	return p_compiler.get_file() != "vcvarsall.bat" || (p_platform == "windows" && p_architecture != "x86_32");
+	const String name = p_compiler.get_file();
+	if (name == "vcvarsall.bat") {
+		return p_platform == "windows" && p_architecture != "x86_32";
+	}
+	if (name.get_basename() == "zig") {
+		return true;
+	}
+	if (p_platform == HENativeCompiler::get_host_platform() && (p_architecture == HENativeCompiler::get_host_architecture() || p_platform == "macos")) {
+		return true;
+	}
+	// Cross compilers have the target in their names, like `x86_64-w64-mingw32-gcc`.
+	const String cpu = p_architecture == "arm64" ? "aarch64" : (p_architecture == "arm32" ? "arm" : (p_architecture == "x86_32" ? "i686" : p_architecture));
+	const bool is_system = p_platform == "windows" ? name.contains("mingw") : (p_platform == "android" ? name.contains("android") : (p_platform == "linux" && name.contains("linux") && !name.contains("android")));
+	return is_system && name.begins_with(cpu);
 }
 
 Error HENativeCompiler::require_compiler(const String &p_platform, const String &p_architectures, bool p_to_run, String &r_compiler, String &r_error) {
@@ -1201,6 +1216,7 @@ struct HEToolMSVC : public HEBuildTool {
 			process.arguments.push_back("/u");
 		}
 		process.arguments.push_back("/c");
+		process.arguments.push_back("call"); // Without it the quotes are lost if the path has some characters, like "&".
 		process.arguments.push_back(path.replace_char('/', '\\'));
 		process.run();
 		if (process.failed) {
@@ -1441,7 +1457,11 @@ Error HENativeCompiler::_build_units(HEBuildTool &p_tool, const String &p_object
 				statistics.unoptimized_functions += unit->functions.size();
 			}
 			if (!p_objects_dir.is_empty() && optimized) {
-				DirAccess::copy_absolute(dir.path_join(unit->name + ".obj"), p_objects_dir.path_join(unit->name + ".obj"));
+				// The process can be stopped at any time, and an incomplete object would be used the next time.
+				const String object = p_objects_dir.path_join(unit->name + ".obj");
+				if (DirAccess::copy_absolute(dir.path_join(unit->name + ".obj"), object + ".tmp") == OK) {
+					DirAccess::rename_absolute(object + ".tmp", object);
+				}
 			}
 		}
 		pending = missing;
@@ -1471,6 +1491,12 @@ Error HENativeCompiler::_build_units(HEBuildTool &p_tool, const String &p_object
 		}
 	}
 	if (!p_tool.link(objects) || !FileAccess::exists(dir.path_join("library.dll"))) {
+		if (!p_objects_dir.is_empty()) {
+			// In case that one of the objects is damaged.
+			for (const String &file : DirAccess::get_files_at(p_objects_dir)) {
+				DirAccess::remove_absolute(p_objects_dir.path_join(file));
+			}
+		}
 		return fail();
 	}
 	if (!p_objects_dir.is_empty()) {
@@ -1564,7 +1590,9 @@ Error HENativeCompiler::build(const Options &p_options, String &r_error) {
 				const String framework = install_name.get_basename();
 				install_name = framework + ".framework/" + framework;
 			}
-			clang.link_arguments.push_back("-Wl,-install_name,@rpath/" + install_name);
+			// Not with "-Wl", since the name can have commas.
+			clang.link_arguments.push_back("-install_name");
+			clang.link_arguments.push_back("@rpath/" + install_name);
 		}
 		if (p_options.platform == "android") {
 			clang.link_arguments.push_back("-Wl,-soname," + output.get_file());
@@ -1578,6 +1606,7 @@ Error HENativeCompiler::build(const Options &p_options, String &r_error) {
 	tool.dir = dir;
 	tool.symbols = with_symbols;
 
+	_remove_build_dir(dir); // Of a process that was stopped.
 	Error err = DirAccess::make_dir_recursive_absolute(dir);
 	String objects_dir;
 	if (err == OK && !p_options.objects_dir.is_empty()) {
@@ -1711,9 +1740,14 @@ Error HENativeCompiler::compile_scripts(const PackedStringArray &p_scripts, bool
 	String log;
 	const Error err = _run_with_progress(arguments, p_scripts.size(), log);
 	print_verbose(log);
+	const auto remove_build_dirs = [&]() {
+		for (const String &architecture : p_options.architecture.split(",")) {
+			_remove_build_dir(ProjectSettings::get_singleton()->globalize_path(get_library_path(p_options, architecture)).get_basename() + "_build");
+		}
+	};
 	if (err == ERR_SKIP) {
 		DirAccess::remove_absolute(request_path);
-		_remove_build_dir(ProjectSettings::get_singleton()->globalize_path(p_options.output).get_basename() + "_build");
+		remove_build_dirs();
 		r_error = TTR("The compilation of the scripts was canceled.");
 		return ERR_SKIP;
 	}
@@ -1723,6 +1757,7 @@ Error HENativeCompiler::compile_scripts(const PackedStringArray &p_scripts, bool
 	const bool finished = err == OK && result->load(request_path) == OK && result->has_section("result");
 	DirAccess::remove_absolute(request_path);
 	if (!finished) {
+		remove_build_dirs();
 		r_error = TTR("The compilation of the scripts didn't finish.") + "\n" + log.right(2000);
 		return FAILED;
 	}
@@ -1928,7 +1963,8 @@ String HENativeCompiler::make_outline(const Ref<GDScript> &p_script, String &r_e
 
 Error HENativeCompiler::_write_only_native(const LocalVector<Ref<GDScript>> &p_scripts, const String &p_output, String &r_error) const {
 	Vector<uint8_t> tables;
-	Error err = write_data(p_scripts, false, tables, r_error);
+	HashMap<String, uint32_t> hash_positions;
+	Error err = write_data(p_scripts, false, tables, r_error, &hash_positions);
 	if (err != OK) {
 		return err;
 	}
@@ -1938,16 +1974,22 @@ Error HENativeCompiler::_write_only_native(const LocalVector<Ref<GDScript>> &p_s
 	HEGDScriptNative::set_collector([](const GDScriptFunction *, const HEGDScriptNative::Code &) {}, release);
 	for (const Ref<GDScript> &script : p_scripts) {
 		const String path = script->get_script_path();
-		String outline = make_outline(script, r_error);
+		const String outline = make_outline(script, r_error);
 		if (outline.is_empty()) {
 			err = ERR_UNAVAILABLE;
 			r_error = path + ": " + r_error;
 			break;
 		}
 		if (path.contains("::")) {
-			outline += "\n" + get_built_in_key(path) + "\n";
+			outlines[path] = outline + "\n" + get_built_in_key(path) + "\n";
+			continue;
 		}
-		outlines[path] = outline;
+		const Vector<uint8_t> tokens = GDScriptTokenizerBuffer::parse_code_string(outline, GDScriptTokenizerBuffer::COMPRESS_ZSTD);
+		const uint32_t *hash_position = hash_positions.getptr(path);
+		if (hash_position) {
+			encode_uint32(HEGDScriptData::get_tokens_hash(tokens), tables.ptrw() + *hash_position);
+		}
+		outlines[path] = tokens;
 	}
 	HEGDScriptNative::set_collector(nullptr, false);
 	if (err != OK) {
@@ -1982,6 +2024,12 @@ int HENativeCompiler::run_request(const String &p_path) {
 	Ref<ConfigFile> request;
 	request.instantiate();
 	ERR_FAIL_COND_V_MSG(request->load(p_path) != OK, EXIT_FAILURE, "Can't read the native compilation request.");
+
+#ifdef DEBUG_ENABLED
+	// Warnings can be errors in the editor, but never in exported games.
+	ProjectSettings::get_singleton()->set_setting("debug/gdscript/warnings/enable", false);
+	GDScriptParser::update_project_settings();
+#endif
 
 	// Autoloads are only names here, nothing is run.
 	ScriptServer::set_scripting_enabled(false);

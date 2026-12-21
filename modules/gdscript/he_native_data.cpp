@@ -52,7 +52,7 @@ public:
 	uint32_t get_position() const { return at; }
 
 	bool has(uint32_t p_bytes) {
-		if (failed || p_bytes > size - at) {
+		if (failed || at > size || p_bytes > size - at) {
 			failed = true;
 		}
 		return !failed;
@@ -125,13 +125,21 @@ Error HEGDScriptData::load(const Vector<uint8_t> &p_data) {
 	const CharString magic = String(MAGIC).utf8();
 	ERR_FAIL_COND_V(p_data.size() < magic.length() || memcmp(p_data.ptr(), magic.get_data(), magic.length()) != 0, ERR_FILE_UNRECOGNIZED);
 	Reader reader(p_data, magic.length());
+	const uint32_t script_count = reader.get_count();
+	for (uint32_t i = 0; i < script_count; i++) {
+		const String script = reader.get_string();
+		scripts[script].hash = reader.get_u32();
+	}
 	const uint32_t count = reader.get_count();
 	for (uint32_t i = 0; i < count; i++) {
 		const String script = reader.get_string();
 		const String class_name = reader.get_string();
 		const String function = reader.get_string();
 		const uint32_t position = reader.get_u32();
-		scripts.insert(script);
+		if (position >= uint32_t(p_data.size())) {
+			clear();
+			return ERR_FILE_CORRUPT;
+		}
 		functions[get_key(script, class_name, function)] = position;
 	}
 	if (reader.has_failed()) {
@@ -457,9 +465,24 @@ bool HEGDScriptData::_read_tables(Reader &r_reader, GDScript *p_root, GDScriptFu
 	return !r_reader.has_failed();
 }
 
+bool HEGDScriptData::_is_exported_script(Source &r_source, const GDScript *p_root) {
+	if (r_source.hash == 0) {
+		return true;
+	}
+	MutexLock lock(mutex);
+	const Vector<uint8_t> &tokens = p_root->binary_tokens;
+	if (r_source.checked_script != p_root->get_instance_id() || r_source.checked_tokens != tokens.ptr()) {
+		r_source.checked_script = p_root->get_instance_id();
+		r_source.checked_tokens = tokens.ptr();
+		r_source.matches = get_tokens_hash(tokens) == r_source.hash;
+	}
+	return r_source.matches;
+}
+
 bool HEGDScriptData::restore(GDScriptFunction *p_function, LocalVector<Restored> &r_restored) {
 	const String script = get_script_key(p_function->_script);
-	if (!scripts.has(script)) {
+	Source *source = scripts.getptr(script);
+	if (!source || !_is_exported_script(*source, p_function->_script->get_root_script())) {
 		return false;
 	}
 	const uint32_t *position = functions.getptr(get_key(script, get_class_key(p_function->_script), p_function->name));

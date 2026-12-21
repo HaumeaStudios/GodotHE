@@ -31,7 +31,6 @@
 #include "he_native_export_plugin.h"
 
 #include "../gdscript.h"
-#include "../gdscript_tokenizer_buffer.h"
 #include "../he_native.h"
 #include "../he_native_data.h"
 
@@ -41,6 +40,8 @@
 #include "core/io/file_access.h"
 #include "core/io/he_pack_protection.h"
 #include "core/io/zip_io.h"
+#include "editor/export/editor_export_platform_pc.h"
+#include "editor/export/export_template_manager.h"
 #include "editor/export/he_export_options.h"
 #include "editor/export/lipo.h"
 #include "editor/file_system/editor_paths.h"
@@ -64,16 +65,25 @@ void HENativeExportPlugin::_export_begin(const HashSet<String> &p_features, bool
 	built_in_scripts.clear();
 	failure = String();
 	export_path = p_path;
+	features = p_features;
 	release = !p_debug;
+	is_pack = false;
+	prepared = false;
 	enabled = HEExportOptions::is_native_enabled(get_export_preset());
 	// The debugger needs the byte-code.
 	only_native = release && HEExportOptions::is_only_native_enabled(get_export_preset());
 	lines = HEExportOptions::is_native_lines_enabled(get_export_preset()) || bool(EditorExportPlatform::get_project_setting(get_export_preset(), "debug/settings/gdscript/always_track_call_stacks"));
-	if (!enabled) {
-		return;
+}
+
+void HENativeExportPlugin::_prepare() {
+	prepared = true;
+	const EditorExportPlatformPC *platform = Object::cast_to<EditorExportPlatformPC>(get_export_platform().ptr());
+	if (platform && !platform->get_executable_path().is_empty()) {
+		export_path = platform->get_executable_path();
 	}
-	const String extension = p_path.get_extension().to_lower();
-	if (p_path.is_empty() || extension == "pck" || (extension == "zip" && !p_features.has("macos"))) {
+	const String extension = export_path.get_extension().to_lower();
+	is_pack = export_path.is_empty() || extension == "pck" || (extension == "zip" && !features.has("macos"));
+	if (is_pack) {
 		// Packs exported on their own don't carry libraries.
 		only_native = only_native && HEExportOptions::is_only_native_chosen(get_export_preset());
 		enabled = only_native;
@@ -86,22 +96,22 @@ void HENativeExportPlugin::_export_begin(const HashSet<String> &p_features, bool
 
 	platform_name = "linux";
 	for (const char *name : { "windows", "macos", "android", "ios", "visionos", "web" }) {
-		if (p_features.has(name)) {
+		if (features.has(name)) {
 			platform_name = name;
 		}
 	}
-	universal = p_features.has("universal");
+	universal = features.has("universal");
 	PackedStringArray list;
 	if (platform_name == "web") {
-		list.push_back(p_features.has("threads") ? "wasm32_threads" : "wasm32");
-		if (!p_features.has("web_extensions")) {
+		list.push_back(features.has("threads") ? "wasm32_threads" : "wasm32");
+		if (!features.has("web_extensions")) {
 			failure = TTR("Native code on the web needs the \"Extensions Support\" option of the preset.");
 		}
 	} else if (universal) {
 		list = { "arm64", "x86_64" };
 	} else {
 		for (const char *name : { "arm64", "arm32", "x86_64", "x86_32" }) {
-			if (p_features.has(name)) {
+			if (features.has(name)) {
 				list.push_back(name);
 			}
 		}
@@ -125,7 +135,7 @@ void HENativeExportPlugin::_export_begin(const HashSet<String> &p_features, bool
 		library_name = "libhe_scripts.so"; // The system only accepts names like this one.
 	} else {
 		const String extension_name = platform_name == "windows" ? ".dll" : (platform_name == "macos" ? ".dylib" : (platform_name == "web" ? ".wasm" : ".so"));
-		library_name = p_path.get_file().get_basename() + ".scripts" + extension_name;
+		library_name = export_path.get_file().get_basename() + ".scripts" + extension_name;
 	}
 	architectures = String(",").join(list);
 }
@@ -175,13 +185,20 @@ static bool _zip_has_text(const String &p_path, const CharString &p_text) {
 }
 
 bool HENativeExportPlugin::_is_template_supported() const {
-	if (platform_name == "windows" || platform_name == "linux") {
-		return _has_text(FileAccess::get_file_as_bytes(export_path), HEGDScriptData::MAGIC); // Already copied there.
+	const Ref<EditorExportPreset> preset = get_export_preset();
+	const EditorExportPlatformPC *platform = Object::cast_to<EditorExportPlatformPC>(get_export_platform().ptr());
+	if (platform) {
+		// Not the exported copy, since it can't be read while the pack is being embedded in it.
+		String path = String(preset->get(release ? "custom_template/release" : "custom_template/debug")).strip_edges();
+		if (path.is_empty()) {
+			const String name = platform->get_template_file_name(release ? "release" : "debug", preset->get("binary_format/architecture"));
+			path = Dictionary(get_export_platform()->call("find_export_template", name)).get("path", String());
+		}
+		return _has_text(FileAccess::get_file_as_bytes(path), HEGDScriptData::MAGIC);
 	}
 
-	const Ref<EditorExportPreset> preset = get_export_preset();
 	if (platform_name == "android" && bool(preset->get("gradle_build/use_gradle_build"))) {
-		const String dir = "res://android/build/libs/release";
+		const String dir = ExportTemplateManager::get_android_build_directory(preset).path_join("libs/release");
 		for (const String &file : DirAccess::get_files_at(dir)) {
 			if (file.has_extension("aar") && _zip_has_text(ProjectSettings::get_singleton()->globalize_path(dir.path_join(file)), HEGDScriptData::MAGIC)) {
 				return true;
@@ -256,6 +273,9 @@ String HENativeExportPlugin::_merge_libraries(const HENativeCompiler::Options &p
 }
 
 Error HENativeExportPlugin::_export_files_begin(const HashSet<String> &p_paths) {
+	if (enabled && !prepared) {
+		_prepare();
+	}
 	if (!enabled) {
 		return OK;
 	}
@@ -273,6 +293,11 @@ Error HENativeExportPlugin::_export_files_begin(const HashSet<String> &p_paths) 
 	scripts.sort();
 	if (scripts.is_empty() && built_in_scripts.is_empty()) {
 		enabled = false;
+		if (!is_pack && HEExportOptions::is_library_split(get_export_preset(), !release)) {
+			// The library has a half of the key of the pack.
+			_add_message(EditorExportPlatform::EXPORT_MESSAGE_ERROR, TTR("This game has no scripts to compile, so it would have no native library and it couldn't open its pack. Turn off \"Leave the Code of the Scripts Out of Release Exports\" in the Godot HE tab of the preset."));
+			return ERR_UNCONFIGURED;
+		}
 		return OK;
 	}
 	const Error err = failure.is_empty() ? _compile(scripts) : _fail(failure);
@@ -380,7 +405,9 @@ Error HENativeExportPlugin::_compile(const PackedStringArray &p_scripts) {
 		if (!provision_share(path)) {
 			return _fail(TTR("Can't write the protection share in the native library."));
 		}
-		if (platform_name == "windows" || platform_name == "linux") {
+		// Signing the library, which is done after this, changes it.
+		const bool is_signed = platform_name == "windows" && bool(get_export_preset()->get("codesign/enable"));
+		if ((platform_name == "windows" || platform_name == "linux") && !is_signed) {
 			manifest->set_value("library", "sha256", FileAccess::get_sha256(path));
 		}
 		add_shared_object(path, Vector<String>());
@@ -397,7 +424,7 @@ Error HENativeExportPlugin::_compile(const PackedStringArray &p_scripts) {
 
 void HENativeExportPlugin::_export_file(const String &p_path, const String &p_type, const HashSet<String> &p_features) {
 	if (enabled && outlines.has(p_path)) {
-		add_file(p_path.get_basename() + ".gdc", GDScriptTokenizerBuffer::parse_code_string(outlines[p_path], GDScriptTokenizerBuffer::COMPRESS_ZSTD), true);
+		add_file(p_path.get_basename() + ".gdc", outlines[p_path], true);
 	}
 }
 

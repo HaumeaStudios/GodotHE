@@ -222,6 +222,7 @@ static String locale;
 static String log_file;
 static bool show_help = false;
 static uint64_t quit_after = 0;
+static bool he_compile = false;
 #ifdef TOOLS_ENABLED
 static ProcessID editor_pid = 0;
 static bool found_project = false;
@@ -1766,6 +1767,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 			if (N) {
 				// Will be handled in start().
 				cmdline_tool = true;
+				he_compile = true;
 				audio_driver = NULL_AUDIO_DRIVER;
 				display_driver = NULL_DISPLAY_DRIVER;
 				main_args.push_back(arg);
@@ -2380,7 +2382,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 	// `--log-file` can be used with any path (including absolute paths outside the project folder),
 	// so check for filesystem access if it's used.
 	if (FileAccess::get_create_func(!log_file.is_empty() ? FileAccess::ACCESS_FILESYSTEM : FileAccess::ACCESS_USERDATA) &&
-			(!log_file.is_empty() || (!project_manager && !editor && GLOBAL_GET("debug/file_logging/enable_file_logging")))) {
+			(!log_file.is_empty() || (!project_manager && !editor && !he_compile && GLOBAL_GET("debug/file_logging/enable_file_logging")))) {
 		// Don't create logs for the project manager as they would be written to
 		// the current working directory, which is inconvenient.
 		String base_path;

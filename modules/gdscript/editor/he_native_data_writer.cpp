@@ -540,15 +540,20 @@ public:
 			compiler(p_compiler), with_byte_code(p_with_byte_code) {}
 };
 
-Error HENativeCompiler::write_data(const LocalVector<Ref<GDScript>> &p_scripts, bool p_with_byte_code, Vector<uint8_t> &r_data, String &r_error) const {
+Error HENativeCompiler::write_data(const LocalVector<Ref<GDScript>> &p_scripts, bool p_with_byte_code, Vector<uint8_t> &r_data, String &r_error, HashMap<String, uint32_t> *r_hash_positions) const {
 	DataWriter writer(*this, p_with_byte_code);
 	writer.find_names();
 	DataWriter index(*this, false);
 	uint32_t count = 0;
+	LocalVector<String> keys;
 	for (const Ref<GDScript> &script : p_scripts) {
+		const uint32_t previous_count = count;
 		if (!writer.add_script(script.ptr(), index, count)) {
 			r_error = writer.error;
 			return ERR_UNAVAILABLE;
+		}
+		if (count > previous_count) {
+			keys.push_back(HEGDScriptData::get_script_key(script.ptr()));
 		}
 	}
 
@@ -557,6 +562,14 @@ Error HENativeCompiler::write_data(const LocalVector<Ref<GDScript>> &p_scripts, 
 	const CharString magic = String(HEGDScriptData::MAGIC).utf8();
 	for (int i = 0; i < magic.length(); i++) {
 		result.data.push_back(magic[i]);
+	}
+	result.put_u32(keys.size());
+	for (const String &key : keys) {
+		result.put_string(key);
+		if (r_hash_positions) {
+			r_hash_positions->insert(key, result.data.size());
+		}
+		result.put_u32(0);
 	}
 	result.put_u32(count);
 	const uint32_t start = result.data.size() + index.data.size();

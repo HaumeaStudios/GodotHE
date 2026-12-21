@@ -37,12 +37,14 @@
 #include "../gdscript_analyzer.h"
 #include "../gdscript_compiler.h"
 #include "../gdscript_parser.h"
+#include "../he_native_data.h"
 #include "gdscript_test_runner.h"
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/io/marshalls.h"
 #include "core/os/os.h"
 #include "tests/test_macros.h"
 
@@ -196,6 +198,40 @@ TEST_CASE("[Modules][GDScript] Native code behaves like the virtual machine") {
 	OS::get_singleton()->unset_environment(HEGDScriptNative::ENV_TEST_LIBRARY);
 	DirAccess::remove_absolute(library);
 	DirAccess::remove_absolute(data);
+}
+
+static Vector<uint8_t> make_data(const Vector<uint32_t> &p_values) {
+	Vector<uint8_t> data = String(HEGDScriptData::MAGIC).to_utf8_buffer();
+	for (const uint32_t value : p_values) {
+		const int at = data.size();
+		data.resize(at + 4);
+		encode_uint32(value, data.ptrw() + at);
+	}
+	return data;
+}
+
+TEST_CASE("[Modules][GDScript] Damaged data of native code is rejected") {
+	ERR_PRINT_OFF;
+	CHECK(HEGDScriptData::load(Vector<uint8_t>()) == ERR_FILE_UNRECOGNIZED);
+	CHECK(HEGDScriptData::load(String("Something else, long enough for the mark.").to_utf8_buffer()) == ERR_FILE_UNRECOGNIZED);
+	ERR_PRINT_ON;
+
+	// The number of scripts, with a name and a hash for each one. Then the number of functions, and for each one
+	// the lengths of its three names and its position.
+	const uint32_t end = make_data({ 1, 0, 0, 1, 0, 0, 0, 0 }).size();
+	CHECK(HEGDScriptData::load(make_data({})) == ERR_FILE_CORRUPT);
+	CHECK(HEGDScriptData::load(make_data({ 0xFFFFFFFF })) == ERR_FILE_CORRUPT);
+	CHECK(HEGDScriptData::load(make_data({ 1, 0xFFFFFFFF, 0 })) == ERR_FILE_CORRUPT);
+	CHECK(HEGDScriptData::load(make_data({ 1, 0, 0, 0xFFFFFFFF })) == ERR_FILE_CORRUPT);
+	CHECK(HEGDScriptData::load(make_data({ 1, 0, 0, 1, 0, 0, 0 })) == ERR_FILE_CORRUPT);
+	CHECK(HEGDScriptData::load(make_data({ 1, 0, 0, 1, 0xFFFFFFFF, 0, 0, 0 })) == ERR_FILE_CORRUPT);
+	CHECK(HEGDScriptData::load(make_data({ 1, 0, 0, 1, 0, 0, 0, end })) == ERR_FILE_CORRUPT);
+	CHECK(HEGDScriptData::load(make_data({ 1, 0, 0, 1, 0, 0, 0, 0xFFFFFFFF })) == ERR_FILE_CORRUPT);
+	CHECK_FALSE(HEGDScriptData::is_loaded());
+
+	CHECK(HEGDScriptData::load(make_data({ 1, 0, 0, 1, 0, 0, 0, end - 4 })) == OK);
+	CHECK(HEGDScriptData::is_loaded());
+	HEGDScriptData::clear();
 }
 
 } // namespace TestHENative
