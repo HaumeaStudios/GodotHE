@@ -71,11 +71,13 @@ class HETestDock : public EditorDock {
 	bool dirty = true;
 
 	ProcessID process = 0;
+	ProcessID child = 0; // Started by the other one, for a test that runs on its own.
 	bool debugging = false;
 	String report_path;
 	uint64_t report_position = 0;
 	String current_test;
 	bool run_finished = false;
+	bool stopped_early = false;
 	int expected_count = 0;
 	int done_count = 0;
 
@@ -91,10 +93,12 @@ class HETestDock : public EditorDock {
 	bool _filter_item(TreeItem *p_item, const String &p_text);
 	void _run(const Vector<String> &p_targets, bool p_debug = false);
 	void _run_all();
+	void _run_automatically();
 	void _run_selected();
 	void _debug_selected();
 	void _run_failed();
 	void _stop();
+	void _kill_processes();
 	void _poll();
 	void _read_report();
 	void _process_event(const Dictionary &p_event);

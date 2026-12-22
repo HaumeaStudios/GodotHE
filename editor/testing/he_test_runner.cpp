@@ -41,6 +41,9 @@
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 
+#include <cstdio>
+#include <cstdlib>
+
 static String _describe(const Variant &p_value) {
 	String text;
 	if (p_value.is_string()) {
@@ -230,8 +233,57 @@ void HETestRunner::_print(const String &p_text) const {
 
 void HETestRunner::_emit(const Dictionary &p_event) {
 	if (report.is_valid()) {
-		report->store_line(JSON::stringify(p_event));
+		const String text = JSON::stringify(p_event);
+		String line;
+		// The engine leaves some control characters as they are, such as those of colors.
+		int start = 0;
+		for (int i = 0; i < text.length(); i++) {
+			if (text[i] < 0x20) {
+				line += text.substr(start, i - start) + "\\u" + String::num_int64(text[i], 16).lpad(4, "0");
+				start = i + 1;
+			}
+		}
+		report->store_line(line + text.substr(start));
 		report->flush();
+	}
+}
+
+void HETestRunner::_emit_start(const String &p_id) {
+	{
+		MutexLock lock(capture_mutex);
+		running_id = p_id;
+	}
+	Dictionary event;
+	event["event"] = "start";
+	event["id"] = p_id;
+	_emit(event);
+}
+
+void HETestRunner::_watchdog_function(void *p_self) {
+	HETestRunner *self = static_cast<HETestRunner *>(p_self);
+	const uint32_t step_msec = 100;
+	uint32_t beats = 0;
+	uint64_t stuck_msec = 0;
+	while (!self->watchdog_exit.is_set()) {
+		OS::get_singleton()->delay_usec(step_msec * 1000);
+		const uint32_t current = self->watchdog_beats.get();
+		const uint64_t limit = self->watchdog_limit_msec.get();
+		if (current != beats || limit == 0) {
+			beats = current;
+			stuck_msec = 0;
+			continue;
+		}
+		stuck_msec += step_msec;
+		if (stuck_msec > limit) {
+			String id;
+			{
+				MutexLock lock(self->capture_mutex);
+				id = self->running_id;
+			}
+			self->_print(vformat("FAILED  %s (it never returned, so the tests stop here)", id));
+			fflush(stdout);
+			std::_Exit(EXIT_FAILED);
+		}
 	}
 }
 
@@ -349,8 +401,19 @@ bool HETestRunner::_call(const StringName &p_method, const Array &p_arguments) {
 		call_finished = false;
 		call_state = result;
 		state->connect("completed", callable_mp(this, &HETestRunner::_call_completed).bind(id).unbind(1), CONNECT_ONE_SHOT);
+	} else if (!EngineDebugger::is_active() && OS::get_singleton()->get_ticks_usec() > call_deadline) {
+		_add_timeout(vformat("Took more than %s seconds.", String::num(_suite().get_timeout(options.timeout))));
 	}
 	return call_finished;
+}
+
+void HETestRunner::_add_timeout(const String &p_message) {
+	Failure failure;
+	failure.message = p_message;
+	failure.file = _suite().path;
+	failure.line = case_index >= 0 && case_index < cases.size() ? _case().test.line : 0;
+	MutexLock lock(capture_mutex);
+	captured_failures.push_back(failure);
 }
 
 bool HETestRunner::_is_call_done() {
@@ -361,14 +424,7 @@ bool HETestRunner::_is_call_done() {
 	if (OS::get_singleton()->get_ticks_usec() < call_deadline) {
 		return false;
 	}
-	Failure failure;
-	failure.message = vformat("Still waiting after %s seconds.", String::num(_suite().get_timeout(options.timeout)));
-	failure.file = _suite().path;
-	failure.line = case_index >= 0 && case_index < cases.size() ? _case().test.line : 0;
-	{
-		MutexLock lock(capture_mutex);
-		captured_failures.push_back(failure);
-	}
+	_add_timeout(vformat("Still waiting after %s seconds.", String::num(_suite().get_timeout(options.timeout))));
 	call_id++; // Whatever it does from now on doesn't matter.
 	call_finished = true;
 	call_state = Variant();
@@ -494,7 +550,13 @@ void HETestRunner::_start_standalone() {
 	const Error err = OS::get_singleton()->create_process(OS::get_singleton()->get_executable_path(), arguments, &child);
 	if (err != OK) {
 		child = 0;
+		return;
 	}
+	// Who stops this process has to stop the other one too.
+	Dictionary event;
+	event["event"] = "child";
+	event["pid"] = child;
+	_emit(event);
 }
 
 static String get_last_lines(const String &p_text, int p_count) {
@@ -580,11 +642,18 @@ bool HETestRunner::_poll_standalone() {
 void HETestRunner::_step() {
 	// Goes on until something has to wait for the next frame.
 	while (true) {
+		watchdog_beats.increment();
 		switch (phase) {
 			case PHASE_START: {
 				run_start = OS::get_singleton()->get_ticks_usec();
 				if (!options.report.is_empty()) {
 					report = FileAccess::open(options.report, FileAccess::WRITE);
+					if (report.is_null()) {
+						_print(vformat("Can't write \"%s\".", options.report));
+						finished = true;
+						get_tree()->quit(EXIT_FAILED);
+						return;
+					}
 				}
 				_collect();
 				int count = 0;
@@ -622,6 +691,8 @@ void HETestRunner::_step() {
 					break;
 				}
 				const HETestSuite &suite = _suite();
+				// Breakpoints also stop everything.
+				watchdog_limit_msec.set(EngineDebugger::is_active() ? 0 : uint64_t(suite.get_timeout(options.timeout) * 2000) + 10000);
 				if (!suite.error.is_empty()) {
 					Result result;
 					result.suite = suite.path;
@@ -636,10 +707,7 @@ void HETestRunner::_step() {
 				}
 				if (suite.standalone) {
 					const String reason = suite.get_skip_reason(String());
-					Dictionary event;
-					event["event"] = "start";
-					event["id"] = suite.path;
-					_emit(event);
+					_emit_start(suite.path);
 					if (!reason.is_empty()) {
 						Result result;
 						result.suite = suite.path;
@@ -653,6 +721,7 @@ void HETestRunner::_step() {
 					break;
 				}
 
+				_emit_start(suite.path);
 				_begin_capture();
 				Object *object = ClassDB::instantiate(suite.script->get_instance_base_type());
 				if (object) {
@@ -699,6 +768,7 @@ void HETestRunner::_step() {
 			case PHASE_CASE: {
 				case_index++;
 				if (case_index >= cases.size()) {
+					_emit_start(_suite().path);
 					_begin_capture();
 					phase = PHASE_AFTER_ALL;
 					if (!_call("after_all")) {
@@ -708,13 +778,14 @@ void HETestRunner::_step() {
 				}
 				const Case &current = _case();
 				const String id = HETestSuite::get_id(_suite().path, current.name);
-				Dictionary event;
-				event["event"] = "start";
-				event["id"] = id;
-				_emit(event);
+				_emit_start(id);
 
 				const String reason = _suite().get_skip_reason(current.test.name);
-				if (!reason.is_empty() || !current.error.is_empty()) {
+				String error = current.error;
+				if (error.is_empty() && !ObjectDB::get_instance(instance_id)) {
+					error = "The instance of the script was freed by an earlier test.";
+				}
+				if (!reason.is_empty() || !error.is_empty()) {
 					Result result;
 					result.suite = _suite().path;
 					result.name = current.name;
@@ -722,7 +793,7 @@ void HETestRunner::_step() {
 					result.reason = reason;
 					if (reason.is_empty()) {
 						Failure failure;
-						failure.message = current.error;
+						failure.message = error;
 						failure.file = _suite().path;
 						failure.line = current.test.line;
 						result.failures.push_back(failure);
@@ -745,6 +816,13 @@ void HETestRunner::_step() {
 				}
 				{
 					MutexLock lock(capture_mutex);
+					if (!ObjectDB::get_instance(instance_id)) {
+						Failure failure;
+						failure.message = "The instance of the script was freed before the test.";
+						failure.file = _suite().path;
+						failure.line = _case().test.line;
+						captured_failures.push_back(failure);
+					}
 					case_failed_setup = !captured_failures.is_empty();
 				}
 				phase = PHASE_TEST;
@@ -866,12 +944,12 @@ static String _xml_text(const String &p_text) {
 	return text.xml_escape(true);
 }
 
-void HETestRunner::_write_junit() const {
+bool HETestRunner::_write_junit() const {
 	Error err;
 	const String path = options.junit.is_relative_path() && !options.junit.contains("://") ? "res://" + options.junit : options.junit;
 	DirAccess::make_dir_recursive_absolute(ProjectSettings::get_singleton()->globalize_path(path).get_base_dir());
 	Ref<FileAccess> file = FileAccess::open(path, FileAccess::WRITE, &err);
-	ERR_FAIL_COND_MSG(file.is_null(), vformat("Can't write \"%s\".", path));
+	ERR_FAIL_COND_V_MSG(file.is_null(), false, vformat("Can't write \"%s\".", path));
 
 	file->store_line("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
 	file->store_line("<testsuites>");
@@ -907,13 +985,13 @@ void HETestRunner::_write_junit() const {
 		file->store_line("  </testsuite>");
 	}
 	file->store_line("</testsuites>");
+	return true;
 }
 
-void HETestRunner::_finish() {
-	if (finished) {
-		return;
-	}
+// Returns false if something failed.
+bool HETestRunner::_summarize() {
 	finished = true;
+	watchdog_limit_msec.set(0);
 
 	int passed = 0;
 	int failed = 0;
@@ -926,9 +1004,7 @@ void HETestRunner::_finish() {
 	const double seconds = (OS::get_singleton()->get_ticks_usec() - run_start) / 1000000.0;
 	_print_failures();
 	_print(vformat("\n%d passed, %d failed, %d skipped in %.2f s", passed, failed, skipped, seconds));
-	if (!options.junit.is_empty()) {
-		_write_junit();
-	}
+	const bool saved = options.junit.is_empty() || _write_junit();
 
 	Dictionary event;
 	event["event"] = "finished";
@@ -939,7 +1015,28 @@ void HETestRunner::_finish() {
 	_emit(event);
 	report.unref();
 
-	get_tree()->quit(failed > 0 ? EXIT_FAILED : (results.is_empty() ? EXIT_NO_TESTS : EXIT_SUCCESS));
+	return failed == 0 && saved;
+}
+
+void HETestRunner::_finish() {
+	const bool success = _summarize();
+	get_tree()->quit(!success ? EXIT_FAILED : (results.is_empty() ? EXIT_NO_TESTS : EXIT_SUCCESS));
+}
+
+void HETestRunner::_abort() {
+	if (suite_index >= 0 && suite_index < suites.size()) {
+		Result result = _end_capture();
+		result.name = case_index >= 0 && case_index < cases.size() ? _case().name : String();
+		result.status = "failed";
+		Failure failure;
+		failure.message = "The project quit before the tests finished.";
+		failure.file = _suite().path;
+		failure.line = 1;
+		result.failures.push_back(failure);
+		_add_result(result);
+	}
+	_summarize();
+	get_tree()->quit(EXIT_FAILED);
 }
 
 void HETestRunner::_notification(int p_what) {
@@ -956,6 +1053,11 @@ void HETestRunner::_notification(int p_what) {
 				_step();
 			}
 		} break;
+		case NOTIFICATION_EXIT_TREE: {
+			if (!finished) {
+				_abort();
+			}
+		} break;
 	}
 }
 
@@ -969,9 +1071,20 @@ HETestRunner::HETestRunner(const Options &p_options) {
 	print_handler.printfunc = _print_handler;
 	print_handler.userdata = this;
 	add_print_handler(&print_handler);
+#ifdef THREADS_ENABLED
+	watchdog.start(_watchdog_function, this);
+#endif
 }
 
 HETestRunner::~HETestRunner() {
+	watchdog_exit.set();
+	if (watchdog.is_started()) {
+		watchdog.wait_to_finish();
+	}
+	if (child != 0) {
+		OS::get_singleton()->kill(child);
+		DirAccess::remove_absolute(child_log);
+	}
 	remove_error_handler(&error_handler);
 	remove_print_handler(&print_handler);
 }

@@ -34,8 +34,10 @@
 #include "core/io/file_access.h"
 #include "core/os/mutex.h"
 #include "core/os/os.h"
+#include "core/os/thread.h"
 #include "core/string/print_string.h"
 #include "core/templates/hash_set.h"
+#include "core/templates/safe_refcount.h"
 #include "editor/testing/he_test_suite.h"
 #include "scene/main/node.h"
 
@@ -118,6 +120,13 @@ private:
 	String child_log;
 	bool finished = false;
 
+	// Ends the process if a test never returns, since nothing else can run then.
+	Thread watchdog;
+	SafeFlag watchdog_exit;
+	SafeNumeric<uint32_t> watchdog_beats;
+	SafeNumeric<uint64_t> watchdog_limit_msec; // 0 to wait for ever.
+	String running_id; // Uses `capture_mutex`.
+
 	Mutex capture_mutex;
 	bool capturing = false;
 	Vector<Failure> captured_failures;
@@ -128,6 +137,9 @@ private:
 	static void _error_handler(void *p_self, const char *p_function, const char *p_file, int p_line, const char *p_error, const char *p_message, bool p_editor_notify, ErrorHandlerType p_type);
 	static void _print_handler(void *p_self, const String &p_text, bool p_error, bool p_rich);
 
+	static void _watchdog_function(void *p_self);
+	void _emit_start(const String &p_id);
+
 	const HETestSuite &_suite() const { return suites[suite_index]; }
 	const Case &_case() const { return cases[case_index]; }
 	void _collect();
@@ -137,6 +149,7 @@ private:
 	bool _call(const StringName &p_method, const Array &p_arguments = Array());
 	void _call_completed(uint64_t p_call);
 	bool _is_call_done();
+	void _add_timeout(const String &p_message);
 	void _begin_capture();
 	Result _end_capture();
 	void _snapshot_nodes();
@@ -149,8 +162,10 @@ private:
 	void _emit(const Dictionary &p_event);
 	void _print(const String &p_text) const;
 	void _print_failures() const;
-	void _write_junit() const;
+	bool _write_junit() const;
+	bool _summarize();
 	void _finish();
+	void _abort();
 
 protected:
 	void _notification(int p_what);

@@ -41,6 +41,7 @@
 #include "editor/editor_string_names.h"
 #include "editor/file_system/editor_file_system.h"
 #include "editor/file_system/editor_paths.h"
+#include "editor/run/editor_run_bar.h"
 #include "editor/script/script_editor_plugin.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/testing/he_test_suite.h"
@@ -57,6 +58,15 @@
 #include "scene/main/timer.h"
 
 static constexpr const char *METADATA_SECTION = "he_tests";
+
+static bool _is_setup(const String &p_id) {
+	return p_id.ends_with("::before_all") || p_id.ends_with("::after_all");
+}
+
+// Failures out of the tests, such as in `before_all`, need the whole file.
+static String _get_target(const String &p_id) {
+	return HETestSuite::get_id(p_id.get_slice("::", 0), _is_setup(p_id) ? String() : p_id.get_slice("::", 1).get_slice("[", 0));
+}
 
 TreeItem *HETestDock::_get_file_item(const String &p_path) {
 	TreeItem **found = items.getptr(p_path);
@@ -126,6 +136,9 @@ void HETestDock::_scan() {
 					kept[E.key] = E.value;
 				} else if (parent != E.key && items.has(parent)) {
 					_add_test_item(items[parent], E.key, E.key.get_slice("::", 1), int(items[parent]->get_meta("line")));
+					kept[E.key] = E.value;
+				} else if (_is_setup(E.key)) {
+					_add_test_item(file, E.key, E.key.get_slice("::", 1), 1);
 					kept[E.key] = E.value;
 				}
 			}
@@ -242,6 +255,10 @@ void HETestDock::_update_summary() {
 	} else {
 		text = vformat(TTR("%d passed, %d failed, %d skipped."), passed, failed, skipped);
 		color = failed > 0 ? SNAME("error_color") : SNAME("success_color");
+		if (stopped_early) {
+			text = TTR("The tests stopped before finishing.") + " " + text;
+			color = SNAME("error_color");
+		}
 	}
 	summary->set_text(text);
 	summary->add_theme_color_override(SceneStringName(font_color), get_theme_color(color, EditorStringName(Editor)));
@@ -271,6 +288,7 @@ void HETestDock::_run(const Vector<String> &p_targets, bool p_debug) {
 	}
 	EditorNode::get_singleton()->save_all_scenes();
 	EditorInterface::get_singleton()->get_script_editor()->save_all_scripts();
+	save_timer->stop(); // What was just saved is part of this run.
 	if (dirty) {
 		_scan();
 	}
@@ -283,6 +301,8 @@ void HETestDock::_run(const Vector<String> &p_targets, bool p_debug) {
 	}
 	report_position = 0;
 	run_finished = false;
+	stopped_early = false;
+	child = 0;
 	done_count = 0;
 	current_test = String();
 
@@ -317,6 +337,7 @@ void HETestDock::_run(const Vector<String> &p_targets, bool p_debug) {
 		arguments.push_back(target);
 	}
 
+	Vector<String> outdated;
 	for (const KeyValue<String, TreeItem *> &E : items) {
 		bool included = p_targets.is_empty();
 		for (const String &target : p_targets) {
@@ -325,13 +346,24 @@ void HETestDock::_run(const Vector<String> &p_targets, bool p_debug) {
 		if (included) {
 			results.erase(E.key);
 			_update_item(E.value, String());
+			if (E.key.get_slice("::", 1).contains_char('[') || _is_setup(E.key)) {
+				outdated.push_back(E.key);
+			}
 		}
+	}
+	// These only exist after running, and may not come back.
+	for (const String &id : outdated) {
+		memdelete(items[id]);
+		items.erase(id);
 	}
 	details->clear();
 
 	const Error err = OS::get_singleton()->create_process(OS::get_singleton()->get_executable_path(), arguments, &process);
 	if (err != OK) {
 		process = 0;
+		if (p_debug) {
+			EditorDebuggerNode::get_singleton()->stop();
+		}
 		summary->set_text(TTR("Can't start the tests."));
 		return;
 	}
@@ -345,15 +377,26 @@ void HETestDock::_run_all() {
 	_run(Vector<String>());
 }
 
+void HETestDock::_run_automatically() {
+	if (!run_on_save->is_pressed()) {
+		return;
+	}
+	if (process != 0 || EditorRunBar::get_singleton()->is_playing()) {
+		save_timer->start(); // Running the tests would stop the game, so they wait.
+		return;
+	}
+	_run_all();
+}
+
 void HETestDock::_run_selected() {
 	if (tree->get_selected()) {
-		_run({ String(tree->get_selected()->get_metadata(0)).get_slice("[", 0) });
+		_run({ _get_target(tree->get_selected()->get_metadata(0)) });
 	}
 }
 
 void HETestDock::_debug_selected() {
 	if (tree->get_selected()) {
-		_run({ String(tree->get_selected()->get_metadata(0)).get_slice("[", 0) }, true);
+		_run({ _get_target(tree->get_selected()->get_metadata(0)) }, true);
 	}
 }
 
@@ -363,9 +406,8 @@ void HETestDock::_run_failed() {
 		if (String(E.value["status"]) != "failed") {
 			continue;
 		}
-		const String target = E.key.get_slice("[", 0);
-		// Failures out of the tests, such as in `before_all`, need the whole file.
-		const String known = items.has(target) && !(E.key.contains("::") && !items.has(E.key)) ? target : target.get_slice("::", 0);
+		const String target = _get_target(E.key);
+		const String known = items.has(target) ? target : target.get_slice("::", 0);
 		if (!targets.has(known)) {
 			targets.push_back(known);
 		}
@@ -375,9 +417,21 @@ void HETestDock::_run_failed() {
 	}
 }
 
-void HETestDock::_stop() {
+void HETestDock::_kill_processes() {
 	if (process != 0) {
 		OS::get_singleton()->kill(process);
+		process = 0;
+	}
+	if (child != 0) {
+		OS::get_singleton()->kill(child);
+		child = 0;
+	}
+}
+
+void HETestDock::_stop() {
+	if (process != 0) {
+		_read_report();
+		_kill_processes();
 		run_finished = true;
 		_process_ended();
 	}
@@ -418,8 +472,11 @@ void HETestDock::_process_event(const Dictionary &p_event) {
 			_update_item(items[id], "running");
 			_update_file_status(id.get_slice("::", 0));
 		}
+	} else if (type == "child") {
+		child = int64_t(p_event["pid"]);
 	} else if (type == "result") {
 		current_test = String();
+		child = 0;
 		done_count++;
 		results[id] = p_event;
 		const String path = id.get_slice("::", 0);
@@ -447,6 +504,7 @@ void HETestDock::_process_event(const Dictionary &p_event) {
 void HETestDock::_process_ended() {
 	poll_timer->stop();
 	process = 0;
+	_kill_processes(); // The other one, if the first crashed.
 	if (debugging) {
 		EditorDebuggerNode::get_singleton()->stop();
 		debugging = false;
@@ -473,14 +531,15 @@ void HETestDock::_process_ended() {
 	}
 	current_test = String();
 	const bool failed_to_run = !run_finished && done_count == 0;
+	stopped_early = !run_finished;
+	if (dirty) {
+		_scan();
+	}
 	_update_summary();
 	_update_buttons();
 	if (failed_to_run) {
 		summary->set_text(TTR("The tests could not run. Check that the project starts without errors."));
 		summary->add_theme_color_override(SceneStringName(font_color), get_theme_color(SNAME("error_color"), EditorStringName(Editor)));
-	}
-	if (dirty) {
-		_scan();
 	}
 
 	if (!tree->get_selected()) {
@@ -620,7 +679,7 @@ void HETestDock::_resource_saved(const Ref<Resource> &p_resource) {
 		return;
 	}
 	dirty = true;
-	if (run_on_save->is_pressed() && process == 0) {
+	if (run_on_save->is_pressed()) {
 		save_timer->start();
 	} else if (process == 0 && is_visible_in_tree()) {
 		callable_mp(this, &HETestDock::_files_changed).call_deferred();
@@ -651,11 +710,8 @@ void HETestDock::_notification(int p_what) {
 				_update_summary();
 			}
 		} break;
-		case NOTIFICATION_EXIT_TREE: {
-			if (process != 0) {
-				OS::get_singleton()->kill(process);
-				process = 0;
-			}
+		case NOTIFICATION_PREDELETE: {
+			_kill_processes(); // Not when leaving the tree, since docks do it when they are moved.
 		} break;
 	}
 }
@@ -762,7 +818,7 @@ HETestDock::HETestDock() {
 	save_timer = memnew(Timer);
 	save_timer->set_wait_time(0.5);
 	save_timer->set_one_shot(true);
-	save_timer->connect("timeout", callable_mp(this, &HETestDock::_run_all));
+	save_timer->connect("timeout", callable_mp(this, &HETestDock::_run_automatically));
 	add_child(save_timer);
 
 	_update_buttons();
