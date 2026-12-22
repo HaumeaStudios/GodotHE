@@ -68,25 +68,34 @@ void HEGitDock::_find_repository() {
 	git->run({ "rev-parse", "--show-toplevel" }, callable_mp(this, &HEGitDock::_repository_found));
 }
 
-void HEGitDock::_repository_found(int p_code, const String &p_output) {
-	ready = p_code == 0;
-	if (!ready) {
-		status = HEGit::Status();
-		status_text = String();
-		changes->clear();
-		history->clear();
-		diff->clear();
-		branches->clear();
-		_update_controls();
-		if (p_code == -1) {
-			_show_info(TTR("Git is not installed, or it is not in the PATH."), true);
-		} else if (p_output.contains("not a git repository")) {
-			_show_info(TTR("This project is not in a Git repository."));
-		} else {
-			_show_info(p_output.strip_edges(), true);
-		}
+void HEGitDock::_show_failure(int p_code, const String &p_errors) {
+	ready = false;
+	status = HEGit::Status();
+	status_text = String();
+	last_head = String();
+	changes->clear();
+	history->clear();
+	more->hide();
+	branches->clear();
+	diff_request++;
+	history_request++;
+	_show_diff(String());
+	_update_controls();
+	if (p_code == HEGit::NOT_INSTALLED) {
+		_show_info(TTR("Git is not installed, or it is not in the PATH."), true);
+	} else if (p_errors.contains("not a git repository")) {
+		_show_info(TTR("This project is not in a Git repository."));
+	} else {
+		_show_info(p_errors.strip_edges(), true);
+	}
+}
+
+void HEGitDock::_repository_found(int p_code, const String &p_output, const String &p_errors) {
+	if (p_code != 0) {
+		_show_failure(p_code, p_errors);
 		return;
 	}
+	ready = true;
 	root = p_output.strip_edges();
 	git->set_directory(root);
 	_refresh();
@@ -110,10 +119,9 @@ void HEGitDock::_refresh() {
 	git->run({ "for-each-ref", "--sort=-committerdate", "--format=%(refname)", "refs/heads", "refs/remotes" }, callable_mp(this, &HEGitDock::_branches_received));
 }
 
-void HEGitDock::_status_received(int p_code, const String &p_output) {
+void HEGitDock::_status_received(int p_code, const String &p_output, const String &p_errors) {
 	if (p_code != 0) {
-		ready = false;
-		_find_repository();
+		_show_failure(p_code, p_errors);
 		return;
 	}
 	const bool changed = p_output != status_text;
@@ -135,6 +143,8 @@ void HEGitDock::_status_received(int p_code, const String &p_output) {
 	_show_info(text);
 	if (changed) {
 		_update_changes();
+	} else {
+		_change_selected(); // The status is the same after changing a modified file again.
 	}
 	_update_controls();
 
@@ -145,8 +155,8 @@ void HEGitDock::_status_received(int p_code, const String &p_output) {
 	}
 }
 
-void HEGitDock::_branches_received(int p_code, const String &p_output) {
-	if (p_code != 0) {
+void HEGitDock::_branches_received(int p_code, const String &p_output, const String &p_errors) {
+	if (p_code != 0 || !ready) {
 		return;
 	}
 	branches->clear();
@@ -287,7 +297,7 @@ void HEGitDock::_update_changes() {
 			break;
 		}
 	}
-	if (!selected.is_empty() && !changes->get_selected() && tabs->get_current_tab() == 0) {
+	if (!selected.is_empty() && !changes->get_selected() && tabs->get_current_tab() == TAB_CHANGES) {
 		diff_request++; // Ignores the one that may be on its way.
 		_show_diff(String());
 	}
@@ -335,7 +345,7 @@ void HEGitDock::_load_history() {
 	git->run(command, callable_mp(this, &HEGitDock::_history_received).bind(history_request));
 }
 
-void HEGitDock::_history_received(int p_code, const String &p_output, int p_request) {
+void HEGitDock::_history_received(int p_code, const String &p_output, const String &p_errors, int p_request) {
 	if (p_request != history_request) {
 		return;
 	}
@@ -386,7 +396,7 @@ void HEGitDock::_request_diff(const Vector<String> &p_command) {
 
 void HEGitDock::_change_selected() {
 	TreeItem *item = changes->get_selected();
-	if (!item || !item->has_meta("path")) {
+	if (tabs->get_current_tab() != TAB_CHANGES || !item || !item->has_meta("path")) {
 		return;
 	}
 	const String path = item->get_meta("path");
@@ -421,27 +431,32 @@ void HEGitDock::_change_activated() {
 
 void HEGitDock::_commit_selected() {
 	TreeItem *item = history->get_selected();
-	if (item) {
+	if (item && tabs->get_current_tab() == TAB_HISTORY) {
 		_request_diff({ "show", "--no-ext-diff", "--no-textconv", "--stat", "--patch", "--format=commit %H%nAuthor: %an%nDate:   %ad%nRefs:   %D%n%n%B", "--date=format:%Y-%m-%d %H:%M", String(item->get_metadata(0)) });
 	}
 }
 
 void HEGitDock::_tab_changed(int p_tab) {
-	if (p_tab == 0) {
+	if (p_tab == TAB_CHANGES) {
 		_change_selected();
 	} else {
 		_commit_selected();
 	}
 }
 
-void HEGitDock::_diff_received(int p_code, const String &p_output, int p_request) {
+void HEGitDock::_diff_received(int p_code, const String &p_output, const String &p_errors, int p_request) {
 	if (p_request != diff_request) {
 		return;
 	}
-	_show_diff(p_output);
+	const String &text = p_code != 0 && p_output.is_empty() ? p_errors : p_output;
+	// Keeps the scroll and the selection when nothing changed.
+	if (text != diff_text) {
+		_show_diff(text);
+	}
 }
 
 void HEGitDock::_show_diff(const String &p_text) {
+	diff_text = p_text;
 	diff->clear();
 	const Color added = get_theme_color(SNAME("success_color"), EditorStringName(Editor));
 	const Color removed = get_theme_color(SNAME("error_color"), EditorStringName(Editor));
@@ -484,7 +499,7 @@ void HEGitDock::_show_diff(const String &p_text) {
 Vector<String> HEGitDock::_get_unstage_command(const Vector<String> &p_paths) const {
 	Vector<String> command;
 	if (status.unborn) {
-		command = { "rm", "--cached", "--quiet", "-r", "--" };
+		command = { "rm", "--cached", "--force", "--quiet", "-r", "--" };
 	} else {
 		command = { "reset", "--quiet", "HEAD", "--" };
 	}
@@ -503,13 +518,16 @@ void HEGitDock::_run_action(const Vector<Vector<String>> &p_commands, bool p_fil
 	git->run(p_commands, callable_mp(this, &HEGitDock::_action_done).bind(p_files_change));
 }
 
-void HEGitDock::_action_done(int p_code, const String &p_output, bool p_files_change) {
+void HEGitDock::_action_done(int p_code, const String &p_output, const String &p_errors, bool p_files_change) {
 	pending_actions--;
 	if (p_code == 0 && p_files_change) {
 		EditorFileSystem::get_singleton()->scan_changes();
+		// Open scenes, scripts and settings would overwrite the new files with the old ones.
+		EditorNode::get_singleton()->scan_external_changes();
+		EditorInterface::get_singleton()->get_script_editor()->reload_open_files();
 	}
 	if (p_code != 0) {
-		EditorNode::get_singleton()->show_warning(p_output.strip_edges(), TTR("Git"));
+		EditorNode::get_singleton()->show_warning((p_output + "\n" + p_errors).strip_edges(), TTR("Git"));
 	}
 	_refresh();
 	_update_controls();
@@ -559,12 +577,12 @@ void HEGitDock::_commit() {
 	git->run({ "commit", "--quiet", "--file", ProjectSettings::get_singleton()->globalize_path(path) }, callable_mp(this, &HEGitDock::_commit_done));
 }
 
-void HEGitDock::_commit_done(int p_code, const String &p_output) {
+void HEGitDock::_commit_done(int p_code, const String &p_output, const String &p_errors) {
 	DirAccess::remove_absolute(EditorPaths::get_singleton()->get_project_data_dir().path_join("he/commit_message.txt"));
 	if (p_code == 0) {
 		message->set_text(String());
 	}
-	_action_done(p_code, p_output, false);
+	_action_done(p_code, p_output, p_errors, false);
 }
 
 void HEGitDock::_save_everything() {
@@ -621,6 +639,9 @@ void HEGitDock::_notification(int p_what) {
 			search->set_right_icon(get_editor_theme_icon(SNAME("Search")));
 			if (ready && !status_text.is_empty()) {
 				_update_changes();
+			}
+			if (!diff_text.is_empty()) {
+				_show_diff(diff_text);
 			}
 		} break;
 	}

@@ -77,6 +77,8 @@ private:
 		Callable callback;
 	};
 
+	static constexpr uint64_t EXIT_WAIT_MSEC = 3000;
+
 	Thread thread;
 	Mutex mutex;
 	Semaphore semaphore;
@@ -86,11 +88,15 @@ private:
 
 	static void _thread_function(void *p_self);
 	static String _unquote(const String &p_path);
+	static String _decode(const Vector<uint8_t> &p_data);
+	int _execute(const String &p_directory, const Vector<String> &p_command, String &r_output, String &r_errors) const;
 
 public:
 	static constexpr const char *LOG_FORMAT = "--pretty=format:%H%x1f%h%x1f%an%x1f%ad%x1f%D%x1f%s";
 
-	// The callback gets the exit code and the output of the last command that ran: it stops at the first that fails.
+	static constexpr int NOT_INSTALLED = -1;
+
+	// The callback gets the exit code, the output and the errors of the last command that ran: it stops at the first that fails.
 	void run(const Vector<Vector<String>> &p_commands, const Callable &p_callback);
 	void run(const Vector<String> &p_command, const Callable &p_callback) { run(Vector<Vector<String>>({ p_command }), p_callback); }
 	void set_directory(const String &p_directory);
@@ -98,6 +104,7 @@ public:
 	static Status parse_status(const String &p_output);
 	static Vector<Commit> parse_log(const String &p_output);
 	static bool is_branch_name_safe(const String &p_name);
+	static String escape_windows_argument(const String &p_argument);
 
 	HEGit();
 	~HEGit();

@@ -96,6 +96,15 @@ TEST_CASE("[Editor][HEGit] Branch names") {
 	}
 }
 
+TEST_CASE("[Editor][HEGit] Arguments on Windows") {
+	CHECK(HEGit::escape_windows_argument("status") == "status");
+	CHECK(HEGit::escape_windows_argument("two words") == "two words");
+	CHECK(HEGit::escape_windows_argument("a \"b\"") == "a \\\"b\\\"");
+	CHECK(HEGit::escape_windows_argument("a\\\"b") == "a\\\\\\\"b");
+	CHECK(HEGit::escape_windows_argument("C:\\dir\\") == "C:\\dir\\");
+	CHECK(HEGit::escape_windows_argument("C:\\my dir\\") == "C:\\my dir\\\\");
+}
+
 TEST_CASE("[Editor][HETestSuite] Names of test files") {
 	CHECK(HETestSuite::is_test_file("res://tests/test_player.gd"));
 	CHECK(HETestSuite::is_test_file("res://player_test.gd"));

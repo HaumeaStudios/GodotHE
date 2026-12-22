@@ -30,9 +30,157 @@
 
 #include "he_git.h"
 
-#include "core/object/callable_mp.h"
+#include "core/io/file_access.h"
 #include "core/os/os.h"
 #include "core/variant/callable.h"
+#include "core/variant/dictionary.h"
+
+String HEGit::escape_windows_argument(const String &p_argument) {
+	// The engine adds the quotes around arguments with these characters, but it doesn't escape their content.
+	bool quoted = false;
+	String escaped;
+	int backslashes = 0;
+	for (int i = 0; i < p_argument.length(); i++) {
+		const char32_t c = p_argument[i];
+		quoted = quoted || String(" &()[]{}^=;!'+,`~").contains_char(c);
+		if (c == '\\') {
+			backslashes++;
+		} else {
+			if (c == '"') {
+				escaped += String("\\").repeat(backslashes + 1);
+			}
+			backslashes = 0;
+		}
+		escaped += c;
+	}
+	return quoted ? escaped + String("\\").repeat(backslashes) : escaped;
+}
+
+static bool _is_utf8(const uint8_t *p_data, int p_size) {
+	int pending = 0;
+	for (int i = 0; i < p_size; i++) {
+		const uint8_t c = p_data[i];
+		if (pending > 0) {
+			if ((c & 0xc0) != 0x80) {
+				return false;
+			}
+			pending--;
+		} else if ((c & 0xe0) == 0xc0) {
+			pending = 1;
+		} else if ((c & 0xf0) == 0xe0) {
+			pending = 2;
+		} else if ((c & 0xf8) == 0xf0) {
+			pending = 3;
+		} else if (c >= 0x80) {
+			return false;
+		}
+	}
+	return pending == 0;
+}
+
+String HEGit::_decode(const Vector<uint8_t> &p_data) {
+	const char *text = reinterpret_cast<const char *>(p_data.ptr());
+	if (_is_utf8(p_data.ptr(), p_data.size())) {
+		return String::utf8(text, p_data.size());
+	}
+	// Diffs have the encoding of their files, which can be another one.
+	String decoded;
+	int start = 0;
+	for (int i = 0; i < p_data.size(); i++) {
+		if (p_data[i] == '\n' || i == p_data.size() - 1) {
+			const int size = i + 1 - start;
+			decoded += _is_utf8(p_data.ptr() + start, size) ? String::utf8(text + start, size) : String::latin1(Span<char>(text + start, size));
+			start = i + 1;
+		}
+	}
+	return decoded;
+}
+
+static bool _read_pipe(const Ref<FileAccess> &p_pipe, Vector<uint8_t> &r_data) {
+	bool any = false;
+	uint8_t buffer[4096];
+	while (true) {
+		const uint64_t read = p_pipe->get_buffer(buffer, sizeof(buffer));
+		if (read == 0 || read > sizeof(buffer)) {
+			return any;
+		}
+		const int size = r_data.size();
+		r_data.resize(size + read);
+		memcpy(r_data.ptrw() + size, buffer, read);
+		any = true;
+	}
+}
+
+int HEGit::_execute(const String &p_directory, const Vector<String> &p_command, String &r_output, String &r_errors) const {
+	Vector<String> arguments;
+#ifdef WINDOWS_ENABLED
+	const String program = "git";
+#else
+	// Sets the variables only for Git. The dock looks for some messages in English.
+	const String program = "env";
+	arguments.append_array(Vector<String>({ "LANGUAGE=en", "GIT_TERMINAL_PROMPT=0", "git" }));
+#endif
+	// Settings of the repository can't start other programs just to look at it, and nobody can answer in a terminal.
+	arguments.append_array(Vector<String>({ "--no-pager", "--no-optional-locks", "-c", "core.quotepath=off", "-c", "color.ui=false", "-c", "core.fsmonitor=false", "-c", "credential.interactive=false", "-C", p_directory }));
+	arguments.append_array(p_command);
+
+	List<String> escaped;
+	for (const String &argument : arguments) {
+#ifdef WINDOWS_ENABLED
+		escaped.push_back(escape_windows_argument(argument));
+#else
+		escaped.push_back(argument);
+#endif
+	}
+
+	OS *os = OS::get_singleton();
+	const Dictionary process = os->execute_with_pipe(program, escaped, false);
+	if (process.is_empty()) {
+		return NOT_INSTALLED;
+	}
+	const Ref<FileAccess> output_pipe = process["stdio"];
+	const Ref<FileAccess> error_pipe = process["stderr"];
+	const ProcessID pid = process["pid"];
+	Vector<uint8_t> output;
+	Vector<uint8_t> errors;
+	uint64_t exit_deadline = 0;
+	int idle = 0;
+	while (true) {
+		// Checked before reading, so the last output is not lost.
+		const bool running = os->is_process_running(pid);
+		const bool any_output = _read_pipe(output_pipe, output);
+		const bool any_error = _read_pipe(error_pipe, errors);
+		if (!running) {
+			break;
+		}
+		if (exiting.is_set()) {
+			// A commit about to finish gets some time, since killing it leaves the repository locked.
+			if (exit_deadline == 0) {
+				exit_deadline = os->get_ticks_msec() + EXIT_WAIT_MSEC;
+			} else if (os->get_ticks_msec() > exit_deadline) {
+				os->kill(pid);
+				return FAILED;
+			}
+		}
+		idle = any_output || any_error ? 0 : idle + 1;
+		if (idle > 100) {
+			os->delay_usec(2000);
+		} else {
+			Thread::yield();
+		}
+	}
+	int exit_code = os->get_process_exit_code(pid);
+#ifdef WINDOWS_ENABLED
+	os->kill(pid); // Already finished, this closes its handles.
+#else
+	if (exit_code == 127) {
+		exit_code = NOT_INSTALLED;
+	}
+#endif
+	r_output = _decode(output);
+	r_errors = _decode(errors);
+	return exit_code;
+}
 
 void HEGit::_thread_function(void *p_self) {
 	HEGit *self = static_cast<HEGit *>(p_self);
@@ -55,28 +203,17 @@ void HEGit::_thread_function(void *p_self) {
 
 		int exit_code = 0;
 		String output;
+		String errors;
 		for (const Vector<String> &command : request.commands) {
-			// Settings of the repository can't start other programs just to look at it.
-			List<String> arguments;
-			for (const char *argument : { "--no-pager", "--no-optional-locks", "-c", "core.quotepath=off", "-c", "color.ui=false", "-c", "core.fsmonitor=false" }) {
-				arguments.push_back(argument);
-			}
-			arguments.push_back("-C");
-			arguments.push_back(directory);
-			for (const String &argument : command) {
-				arguments.push_back(argument);
-			}
 			output = String();
-			exit_code = -1;
-			if (OS::get_singleton()->execute("git", arguments, &output, &exit_code, true) != OK) {
-				exit_code = -1;
-			}
+			errors = String();
+			exit_code = self->_execute(directory, command, output, errors);
 			if (exit_code != 0) {
 				break;
 			}
 		}
 		if (!self->exiting.is_set()) {
-			request.callback.call_deferred(exit_code, output);
+			request.callback.call_deferred(exit_code, output, errors);
 		}
 	}
 }

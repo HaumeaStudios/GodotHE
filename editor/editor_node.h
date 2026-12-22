@@ -771,6 +771,7 @@ public:
 	void init_plugins();
 
 	bool call_build();
+	void scan_external_changes() { _scan_external_changes(); }
 	void call_run_scene(const String &p_scene, Vector<String> &r_args);
 
 	// This is a very naive estimation, but we need something now. Will be reworked later.
