@@ -37,20 +37,20 @@
 
 class Label;
 
-// Button of the Godot HE chrome. Without a connected action it reports the feature as not implemented.
+// Button of the Godot HE chrome.
 class EditorHEButton : public Button {
 	GDCLASS(EditorHEButton, Button);
 
 	StringName icon_name;
-	String feature;
+
+	void _update_3d_visibility();
 
 protected:
 	void _notification(int p_what);
 
 public:
-	void report_not_implemented();
-
-	static EditorHEButton *create(const String &p_text, const StringName &p_icon_name, const String &p_feature);
+	static bool is_3d_view_enabled();
+	static EditorHEButton *create(const String &p_text, const StringName &p_icon_name, const String &p_tooltip);
 	static void add_view_switch(Control *p_toolbar, const String &p_current);
 	static void add_tool_modes(Control *p_toolbar);
 	static void add_toolbar_status(Control *p_toolbar_margin, Control *p_toolbar);

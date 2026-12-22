@@ -78,9 +78,10 @@ private:
 	EditorDocumentTabs *document_tabs = nullptr;
 	Vector<EditorDocumentTabs::Document> documents;
 	PopupMenu *document_context_menu = nullptr;
-	int context_document = -1;
+	EditorDocumentTabs::Document context_document;
 	int built_scene_count = -1;
 	bool selected_is_document = false;
+	bool ignore_tab_change = false;
 	bool update_queued = false;
 
 	// The view, 2D or 3D, that each scene was last seen in. By history, since it identifies open scenes.

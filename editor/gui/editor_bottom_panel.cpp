@@ -245,11 +245,11 @@ void EditorBottomPanel::_on_tab_changed(int p_idx) {
 		closing = false;
 		slide_tween->kill();
 		slide = 1.0;
-	} else if (p_idx == -1 && open_tab >= 0 && open_tab < get_tab_count() && !pinned && is_visible_in_tree() && EditorNode::get_top_split()->is_visible()) {
+	} else if (p_idx == -1 && open_tab != -1 && get_previous_tab() != -1 && !pinned && is_visible_in_tree() && EditorNode::get_top_split()->is_visible()) {
 		// Keep showing the panel while it slides out.
 		closing = true;
 		restoring = true;
-		set_current_tab(open_tab);
+		set_current_tab(get_previous_tab());
 		restoring = false;
 		_animate(0.0);
 		return;
@@ -339,7 +339,10 @@ void EditorBottomPanel::_repaint() {
 
 void EditorBottomPanel::dock_closed(EditorDock *p_dock) {
 	if (p_dock == get_current_tab_control()) {
+		// Without the slide, since the dock is about to be removed.
+		closing = true;
 		hide_bottom_panel();
+		closing = false;
 	}
 }
 

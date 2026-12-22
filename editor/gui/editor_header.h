@@ -59,6 +59,8 @@ class EditorHeader : public HBoxContainer {
 	HBoxContainer *document_row = nullptr;
 	Label *project_name = nullptr;
 
+	void _update_project_name();
+
 protected:
 	void _notification(int p_what);
 	virtual void gui_input(const Ref<InputEvent> &p_event) override;

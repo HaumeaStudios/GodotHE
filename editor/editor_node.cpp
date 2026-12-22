@@ -83,6 +83,7 @@
 #include "editor/export/register_exporters.h"
 #include "editor/file_system/dependency_editor.h"
 #include "editor/file_system/editor_paths.h"
+#include "editor/git/he_git_dock.h"
 #include "editor/gui/editor_about.h"
 #include "editor/gui/editor_bottom_panel.h"
 #include "editor/gui/editor_file_dialog.h"
@@ -124,6 +125,7 @@
 #include "editor/inspector/editor_resource_picker.h"
 #include "editor/inspector/editor_resource_preview.h"
 #include "editor/inspector/multi_node_edit.h"
+#include "editor/mcp/he_mcp_dock.h"
 #include "editor/plugins/editor_plugin.h"
 #include "editor/plugins/editor_plugin_list.h"
 #include "editor/plugins/editor_resource_conversion_plugin.h"
@@ -155,6 +157,7 @@
 #include "editor/shader/editor_native_shader_source_visualizer.h"
 #include "editor/shader/shader_editor_plugin.h"
 #include "editor/shader/shader_text_editor.h"
+#include "editor/testing/he_test_dock.h"
 #include "editor/themes/editor_color_map.h"
 #include "editor/themes/editor_scale.h"
 #include "editor/themes/editor_theme_manager.h"
@@ -224,9 +227,6 @@
 #include "editor/gui/touch_actions_panel.h"
 #else
 #include "editor/export/android_sdk_manager.h"
-#include "editor/git/he_git_dock.h"
-#include "editor/mcp/he_mcp_dock.h"
-#include "editor/testing/he_test_dock.h"
 #endif // ANDROID_ENABLED
 
 #include "modules/modules_enabled.gen.h" // For gdscript, mono.

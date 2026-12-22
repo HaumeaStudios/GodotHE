@@ -3188,7 +3188,7 @@ Error _parse_resource_dummy(void *p_data, VariantParser::Stream *p_stream, Ref<R
 static void show_editor_splash() {
 	// A project can use its own artwork without touching project.godot.
 	Ref<Image> art;
-	const String custom_path = ProjectSettings::get_singleton()->globalize_path("res://.godot/he/splash.png");
+	const String custom_path = ProjectSettings::get_singleton()->globalize_path(ProjectSettings::get_singleton()->get_project_data_path().path_join("he/splash.png"));
 	if (FileAccess::exists(custom_path)) {
 		art = Image::load_from_file(custom_path);
 	}
@@ -3339,7 +3339,12 @@ Error Main::setup2(bool p_show_boot_logo) {
 			Ref<ConfigFile> config;
 			config.instantiate();
 			// Load and amend existing config if it exists.
-			Error err = config->load(EditorPaths::get_singleton()->get_project_settings_dir().path_join("editor_layout.cfg"));
+			const String settings_dir = EditorPaths::get_singleton()->get_project_settings_dir();
+			String layout_path = settings_dir.get_base_dir().path_join("he/editor_layout.cfg");
+			if (!FileAccess::exists(layout_path)) {
+				layout_path = settings_dir.path_join("editor_layout.cfg");
+			}
+			Error err = config->load(layout_path);
 			if (err == OK) {
 				init_screen = config->get_value("EditorWindow", "screen", init_screen);
 				String mode = config->get_value("EditorWindow", "mode", "maximized");

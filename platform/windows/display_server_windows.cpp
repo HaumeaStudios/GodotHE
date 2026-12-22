@@ -3820,7 +3820,8 @@ void DisplayServerWindows::embed_process_set_cutout(ProcessID p_pid, const Rect2
 	EmbeddedProcessData *ep = embedded_processes.get(p_pid);
 
 	RECT window_rect;
-	if (!GetWindowRect(ep->window_handle, &window_rect)) {
+	// Changing the region waits for the game, so leave it for later if it does not respond.
+	if (!GetWindowRect(ep->window_handle, &window_rect) || IsHungAppWindow(ep->window_handle)) {
 		return;
 	}
 	const Size2i size = Size2i(window_rect.right - window_rect.left, window_rect.bottom - window_rect.top);

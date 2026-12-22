@@ -147,8 +147,10 @@ void splash_thread(void *) {
 	window_class.lpszClassName = L"GodotHESplash";
 	RegisterClassW(&window_class);
 
-	RECT area = {};
-	SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
+	MONITORINFO monitor = {};
+	monitor.cbSize = sizeof(monitor);
+	GetMonitorInfoW(MonitorFromWindow(splash->main_window, MONITOR_DEFAULTTOPRIMARY), &monitor);
+	const RECT &area = monitor.rcWork;
 	const int x = (area.left + area.right - splash->size.x) / 2;
 	const int y = (area.top + area.bottom - splash->size.y) / 2;
 	splash->window = CreateWindowExW(WS_EX_APPWINDOW, window_class.lpszClassName, L"Godot HE", WS_POPUP | WS_VISIBLE, x, y, splash->size.x, splash->size.y, nullptr, nullptr, window_class.hInstance, nullptr);
@@ -211,6 +213,9 @@ void EditorSplash::show(const Ref<Image> &p_art, const Ref<Image> &p_icon, const
 	set_cloaked(splash->main_window, true);
 	splash->thread.start(splash_thread, nullptr);
 	splash->ready.wait();
+	if (!splash->window) {
+		close();
+	}
 }
 
 void EditorSplash::set_status(const String &p_status) {

@@ -37,6 +37,7 @@
 #include "editor/editor_string_names.h"
 #include "editor/run/editor_run.h"
 #include "editor/run/game_view_plugin.h"
+#include "editor/settings/editor_feature_profile.h"
 #include "scene/gui/label.h"
 #include "scene/gui/popup_menu.h"
 #include "scene/gui/separator.h"
@@ -51,22 +52,23 @@ void EditorHEButton::_notification(int p_what) {
 	}
 }
 
-void EditorHEButton::report_not_implemented() {
-	EditorNode::get_singleton()->show_warning(vformat(TTR("%s is not implemented yet."), feature), TTR("Not Implemented"));
+void EditorHEButton::_update_3d_visibility() {
+	set_visible(is_3d_view_enabled());
 }
 
-EditorHEButton *EditorHEButton::create(const String &p_text, const StringName &p_icon_name, const String &p_feature) {
+bool EditorHEButton::is_3d_view_enabled() {
+	const Ref<EditorFeatureProfile> profile = EditorFeatureProfileManager::get_singleton()->get_current_profile();
+	return profile.is_null() || !profile->is_feature_disabled(EditorFeatureProfile::FEATURE_3D);
+}
+
+EditorHEButton *EditorHEButton::create(const String &p_text, const StringName &p_icon_name, const String &p_tooltip) {
 	EditorHEButton *button = memnew(EditorHEButton);
 	button->set_text(p_text);
-	button->set_tooltip_text(p_feature);
-	button->set_accessibility_name(p_feature);
+	button->set_tooltip_text(p_tooltip);
+	button->set_accessibility_name(p_tooltip);
 	button->set_theme_type_variation(SceneStringName(FlatButton));
 	button->set_focus_mode(FOCUS_ACCESSIBILITY);
 	button->icon_name = p_icon_name;
-	button->feature = p_feature;
-	if (!p_feature.is_empty()) {
-		button->connect(SceneStringName(pressed), callable_mp(button, &EditorHEButton::report_not_implemented));
-	}
 	return button;
 }
 
@@ -92,6 +94,8 @@ void EditorHEButton::add_view_switch(Control *p_toolbar, const String &p_current
 			button->set_pressed_no_signal(true);
 			button->set_mouse_filter(MOUSE_FILTER_IGNORE);
 			button->set_focus_mode(FOCUS_NONE);
+		} else if (view == "3D") {
+			EditorFeatureProfileManager::get_singleton()->connect("current_feature_profile_changed", callable_mp(button, &EditorHEButton::_update_3d_visibility));
 		}
 		button->connect(SceneStringName(pressed), callable_mp_static(&_switch_view).bind(view));
 		group->add_child(button);

@@ -42,6 +42,7 @@
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "editor/editor_undo_redo_manager.h"
+#include "editor/gui/editor_he_widgets.h"
 #include "editor/inspector/editor_context_menu_plugin.h"
 #include "editor/inspector/editor_inspector.h"
 #include "editor/inspector/editor_resource_preview.h"
@@ -112,6 +113,9 @@ void EditorSceneTabs::_notification(int p_what) {
 void EditorSceneTabs::_scene_tab_changed(int p_tab) {
 	tab_preview_panel->hide();
 
+	if (ignore_tab_change) {
+		return;
+	}
 	if (_is_document_tab(p_tab)) {
 		document_tabs->activate(documents[p_tab - built_scene_count]);
 		queue_update();
@@ -127,7 +131,9 @@ bool EditorSceneTabs::_is_document_tab(int p_tab) const {
 }
 
 void EditorSceneTabs::_scene_tab_selected(int p_tab) {
-	selected_is_document = _is_document_tab(p_tab);
+	if (!ignore_tab_change) {
+		selected_is_document = _is_document_tab(p_tab);
+	}
 }
 
 void EditorSceneTabs::_scene_tab_clicked(int p_tab) {
@@ -153,6 +159,10 @@ EditorDock *EditorSceneTabs::_get_current_view() const {
 }
 
 EditorDock *EditorSceneTabs::_get_scene_view() const {
+	if (!EditorHEButton::is_3d_view_enabled()) {
+		return CanvasItemEditor::get_singleton();
+	}
+
 	const EditorData &editor_data = EditorNode::get_editor_data();
 	EditorDock *const *view = scene_views.getptr(editor_data.get_scene_history_id(editor_data.get_edited_scene()));
 	if (view) {
@@ -272,8 +282,8 @@ void EditorSceneTabs::_scene_tab_input(const Ref<InputEvent> &p_input) {
 		} else if (mb->get_button_index() == MouseButton::RIGHT && mb->is_pressed()) {
 			// Context menu.
 			if (_is_document_tab(tab_idx)) {
-				context_document = tab_idx - built_scene_count;
-				const bool has_file = !documents[context_document].path.is_empty() && !documents[context_document].path.contains("::");
+				context_document = documents[tab_idx - built_scene_count];
+				const bool has_file = !context_document.path.is_empty() && !context_document.path.contains("::");
 				document_context_menu->clear();
 				document_context_menu->add_item(TTRC("Close Tab"), DOCUMENT_CLOSE);
 				document_context_menu->add_item(TTRC("Show in FileSystem"), DOCUMENT_SHOW_IN_FILESYSTEM);
@@ -311,13 +321,13 @@ void EditorSceneTabs::_reposition_active_tab(int p_to_index) {
 	}
 	built_scene_count = -1;
 	update_scene_tabs();
+	// The tab bar selects the position of the drop next, where there can be another tab now.
+	ignore_tab_change = true;
+	queue_update();
 }
 
 void EditorSceneTabs::_document_menu_option(int p_option) {
-	if (context_document < 0 || context_document >= documents.size()) {
-		return;
-	}
-	const EditorDocumentTabs::Document document = documents[context_document];
+	const EditorDocumentTabs::Document document = context_document;
 	switch (p_option) {
 		case DOCUMENT_CLOSE: {
 			document_tabs->close(document);
@@ -559,6 +569,7 @@ void EditorSceneTabs::queue_update() {
 
 void EditorSceneTabs::_queued_update() {
 	update_queued = false;
+	ignore_tab_change = false;
 	EditorNode *editor = EditorNode::get_singleton();
 	if (editor->is_exiting()) {
 		return;

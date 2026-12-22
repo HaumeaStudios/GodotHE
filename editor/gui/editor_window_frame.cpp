@@ -139,10 +139,23 @@ void EditorWindowControls::_maximize() {
 	EditorWindowFrame::toggle_maximize(get_window());
 }
 
+static void _notify_close_request(Node *p_node) {
+	p_node->notification(Node::NOTIFICATION_WM_CLOSE_REQUEST);
+	for (int i = 0; i < p_node->get_child_count(); i++) {
+		Node *child = p_node->get_child(i);
+		if (!Object::cast_to<Window>(child)) {
+			_notify_close_request(child);
+		}
+	}
+}
+
 void EditorWindowControls::_close() {
-	// Behave like the native close button.
+	// Behave like the native close button, which does not close the child windows.
 	Window *w = get_window();
-	w->propagate_notification(NOTIFICATION_WM_CLOSE_REQUEST);
+	if (w->get_exclusive_child()) {
+		return;
+	}
+	_notify_close_request(w);
 	w->emit_signal(SNAME("close_requested"));
 }
 
@@ -159,6 +172,9 @@ void EditorWindowControls::_notification(int p_what) {
 		} break;
 
 		case NOTIFICATION_PROCESS: {
+			if (!get_window()->is_visible()) {
+				break;
+			}
 			const bool now_maximized = EditorWindowFrame::is_maximized(get_window());
 			if (maximized != now_maximized) {
 				maximized = now_maximized;
@@ -200,6 +216,9 @@ void EditorWindowEdges::_edge_input(const Ref<InputEvent> &p_event, int p_edge) 
 void EditorWindowEdges::_notification(int p_what) {
 	if (p_what == NOTIFICATION_PROCESS) {
 		const Window *w = get_window();
+		if (!w->is_visible()) {
+			return;
+		}
 		const bool maximized = w->get_mode() != Window::MODE_WINDOWED || EditorWindowFrame::is_maximized(w);
 		set_visible(!maximized);
 		// Windows does not know that a borderless window fills the screen, so its corners are squared here.
@@ -305,7 +324,10 @@ void EditorDialogTitle::_visibility_changed() {
 
 void EditorDialogTitle::_center() {
 	const Window *main_window = get_tree()->get_root();
-	dialog->set_position(main_window->get_position() + (main_window->get_size() - dialog->get_size()) / 2);
+	const Rect2i usable = DisplayServer::get_singleton()->screen_get_usable_rect(main_window->get_current_screen());
+	const Point2i position = main_window->get_position() + (main_window->get_size() - dialog->get_size()) / 2;
+	// The title bar has to stay on screen.
+	dialog->set_position(position.min(usable.get_end() - dialog->get_size()).max(usable.position));
 }
 
 void EditorDialogTitle::_notification(int p_what) {

@@ -31,6 +31,7 @@
 #include "editor_header.h"
 
 #include "core/config/project_settings.h"
+#include "core/object/callable_mp.h"
 #include "core/version.h"
 #include "editor/editor_string_names.h"
 #include "editor/gui/editor_window_frame.h"
@@ -91,11 +92,18 @@ EditorHeaderLogo::EditorHeaderLogo() {
 	set_process(true);
 }
 
+void EditorHeader::_update_project_name() {
+	// There is no menu row on Android.
+	if (project_name) {
+		project_name->set_text(GLOBAL_GET("application/config/name"));
+	}
+}
+
 void EditorHeader::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_THEME_CHANGED: {
 			logo->set_texture(get_theme_icon(SNAME("HaumeaHeaderLogo"), EditorStringName(EditorIcons)));
-			project_name->set_text(GLOBAL_GET("application/config/name"));
+			_update_project_name();
 		} break;
 	}
 }
@@ -146,4 +154,6 @@ EditorHeader::EditorHeader() {
 
 	document_row = memnew(HBoxContainer);
 	rows->add_child(document_row);
+
+	ProjectSettings::get_singleton()->connect("settings_changed", callable_mp(this, &EditorHeader::_update_project_name));
 }
