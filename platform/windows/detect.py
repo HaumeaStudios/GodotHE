@@ -370,7 +370,9 @@ def configure_msvc(env: "SConsEnvironment"):
 
     if not env["use_llvm"]:
         # Keep the paths of the build machine out of the binaries.
-        env.AppendUnique(CCFLAGS=["/d1trimfile:" + os.getcwd() + "\\"])
+        # SCons adds quotes if the path has spaces, and the last backslash would escape them.
+        path = os.getcwd() + ("\\\\" if " " in os.getcwd() else "\\")
+        env.AppendUnique(CCFLAGS=["/d1trimfile:" + path])
 
     if env["debug_crt"]:
         # Always use dynamic runtime, static debug CRT breaks thread_local.
