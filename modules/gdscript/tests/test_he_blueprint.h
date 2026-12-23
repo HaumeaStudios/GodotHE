@@ -300,6 +300,176 @@ func go(amount):
 	}
 }
 
+static int find_member(const HEBlueprint &p_blueprint, const String &p_name) {
+	for (uint32_t i = 0; i < p_blueprint.get_members().size(); i++) {
+		if (p_blueprint.get_members()[i].name == p_name) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+TEST_CASE("[Modules][GDScript][HEBlueprint] Sources without a final line break") {
+	HEBlueprint blueprint;
+	SUBCASE("Insert") {
+		REQUIRE(blueprint.set_source("func f():\n\tfoo() # Note.") == OK);
+		CHECK(blueprint.insert_statement(0, 0, 0, 1, "bar()") == OK);
+		CHECK(blueprint.get_source() == "func f():\n\tfoo() # Note.\n\tbar()");
+	}
+	SUBCASE("Move to the end") {
+		REQUIRE(blueprint.set_source("func f():\n\ta()\n\tb()") == OK);
+		CHECK(blueprint.move_statement(0, 1, 0, 0, 2) == OK);
+		CHECK(blueprint.get_source() == "func f():\n\tb()\n\ta()");
+	}
+	SUBCASE("Remove the last line") {
+		REQUIRE(blueprint.set_source("func f():\n\ta()\n\tb()") == OK);
+		CHECK(blueprint.remove_nodes(0, one(2)) == OK);
+		CHECK(blueprint.get_source() == "func f():\n\ta()");
+	}
+	SUBCASE("Add a value at the end") {
+		REQUIRE(blueprint.set_source("func f():\n\treturn") == OK);
+		CHECK(blueprint.set_field(0, 1, 0, "1") == OK);
+		CHECK(blueprint.get_source() == "func f():\n\treturn 1");
+	}
+	SUBCASE("Add a member") {
+		REQUIRE(blueprint.set_source("var a = 1") == OK);
+		CHECK(blueprint.add_member(HEBlueprint::MEMBER_VARIABLE, "var b = 2") == OK);
+		CHECK(blueprint.get_source() == "var a = 1\nvar b = 2");
+	}
+}
+
+TEST_CASE("[Modules][GDScript][HEBlueprint] Renaming only touches the same thing") {
+	const String source = R"(const LIMIT = 3
+@export_range(0, LIMIT) var health = 1
+
+class A:
+	var health = 2
+	func hit():
+		health -= LIMIT
+		self.health = 0
+
+class B extends A:
+	pass
+
+func hurt():
+	super.hurt()
+	health -= LIMIT
+	self.health = 0
+
+func heal(amount):
+	health += amount
+
+func other(result):
+	print(result)
+)";
+	HEBlueprint blueprint;
+	REQUIRE(blueprint.set_source(source) == OK);
+
+	SUBCASE("Members of inner classes with the same name stay") {
+		CHECK(blueprint.rename_member(find_member(blueprint, "health"), "points") == OK);
+		CHECK(blueprint.get_source() == source.replace("var health = 1", "var points = 1").replace("\n\thealth", "\n\tpoints").replace("\n\tself.health", "\n\tself.points"));
+	}
+	SUBCASE("Constants in annotations and inner classes") {
+		CHECK(blueprint.rename_member(find_member(blueprint, "LIMIT"), "TOP") == OK);
+		CHECK(blueprint.get_source() == source.replace("LIMIT", "TOP"));
+	}
+	SUBCASE("Parent classes") {
+		CHECK(blueprint.rename_member(find_member(blueprint, "A"), "Base") == OK);
+		CHECK(blueprint.get_source() == source.replace("class A:", "class Base:").replace("extends A:", "extends Base:"));
+	}
+	SUBCASE("Methods of the parent class stay") {
+		CHECK(blueprint.rename_member(find_member(blueprint, "hurt"), "damage") == OK);
+		CHECK(blueprint.get_source() == source.replace("func hurt", "func damage"));
+	}
+	SUBCASE("Names in use are rejected") {
+		CHECK(blueprint.rename_member(find_member(blueprint, "health"), "amount") != OK);
+		const int graph = blueprint.get_members()[find_member(blueprint, "heal")].graph;
+		CHECK(blueprint.set_field(graph, 0, find_field(blueprint, graph, 0, "Name"), "health") != OK);
+		CHECK(blueprint.get_source() == source);
+		// Used, but in another function.
+		CHECK(blueprint.set_field(graph, 0, find_field(blueprint, graph, 0, "Name"), "result") == OK);
+		CHECK(blueprint.get_source() == source.replace("amount", "result"));
+	}
+}
+
+TEST_CASE("[Modules][GDScript][HEBlueprint] Expressions keep their meaning and format") {
+	HEBlueprint blueprint;
+	const auto set_operator = [&](int p_skip, const String &p_operator) {
+		const int node = find_node(blueprint, 0, HEBlueprint::NODE_OPERATOR, p_skip);
+		return blueprint.set_field(0, node, find_field(blueprint, 0, node, String()), p_operator);
+	};
+	SUBCASE("Methods named like a keyword") {
+		REQUIRE(blueprint.set_source("func f(s):\n\treturn s.match(\"a*\")\n") == OK);
+		const int node = find_node(blueprint, 0, HEBlueprint::NODE_CALL);
+		CHECK(blueprint.set_field(0, node, 1, "pattern") == OK);
+		CHECK(blueprint.get_source() == "func f(s):\n\treturn s.match(pattern)\n");
+	}
+	SUBCASE("Operators across lines") {
+		const String source = "func f(a, b):\n\tif (a # First.\n\t\t\tand b):\n\t\tpass\n";
+		REQUIRE(blueprint.set_source(source) == OK);
+		CHECK(set_operator(0, "or") == OK);
+		CHECK(blueprint.get_source() == source.replace("and b", "or b"));
+	}
+	SUBCASE("Operators with another precedence") {
+		REQUIRE(blueprint.set_source("func f(a, b, c):\n\treturn a+b*c\n") == OK);
+		HEBlueprint inner = blueprint;
+		CHECK(set_operator(0, "*") == OK);
+		CHECK(blueprint.get_source() == "func f(a, b, c):\n\treturn a * (b*c)\n");
+		blueprint = inner;
+		CHECK(set_operator(1, "+") == OK);
+		CHECK(blueprint.get_source() == "func f(a, b, c):\n\treturn a+(b + c)\n");
+	}
+	SUBCASE("Negated tests are a single node") {
+		REQUIRE(blueprint.set_source("func f(a, b):\n\treturn a not in b\n") == OK);
+		CHECK(blueprint.get_graphs()[0].nodes.size() == 3);
+		CHECK(set_operator(0, "in") == OK);
+		CHECK(blueprint.get_source() == "func f(a, b):\n\treturn a in b\n");
+		REQUIRE(blueprint.set_source("func f(a):\n\treturn a is not Node\n") == OK);
+		REQUIRE(blueprint.get_graphs()[0].nodes.size() == 3);
+		CHECK(blueprint.get_graphs()[0].nodes[2].title == "Is Not Type");
+	}
+	SUBCASE("Text of an expression with several lines") {
+		const String source = "func f(a, b):\n\tif (a\n\t\t\tand b):\n\t\tpass\n";
+		REQUIRE(blueprint.set_source(source) == OK);
+		CHECK(blueprint.set_node_text(0, find_node(blueprint, 0, HEBlueprint::NODE_OPERATOR), "a\n\t\t\tor b") == OK);
+		CHECK(blueprint.get_source() == source.replace("and b", "or b"));
+	}
+	SUBCASE("Reusing a value in the same call") {
+		REQUIRE(blueprint.set_source("func f(a, b):\n\tfoo(a + b)\n") == OK);
+		const int call = find_node(blueprint, 0, HEBlueprint::NODE_CALL);
+		CHECK(blueprint.connect_value(0, find_node(blueprint, 0, HEBlueprint::NODE_OPERATOR), 0, call, find_field(blueprint, 0, call, "Argument 2")) == OK);
+		CHECK(blueprint.get_source() == "func f(a, b):\n\tfoo(a + b, a + b)\n");
+	}
+	SUBCASE("Removing neighbor arguments") {
+		REQUIRE(blueprint.set_source("func f(a, b):\n\tfoo(a + b, b + a, 1)\n") == OK);
+		LocalVector<int> values = one(find_node(blueprint, 0, HEBlueprint::NODE_OPERATOR));
+		values.push_back(find_node(blueprint, 0, HEBlueprint::NODE_OPERATOR, 1));
+		CHECK(blueprint.remove_nodes(0, values) == OK);
+		CHECK(blueprint.get_source() == "func f(a, b):\n\tfoo(1)\n");
+	}
+}
+
+TEST_CASE("[Modules][GDScript][HEBlueprint] Members and cases") {
+	HEBlueprint blueprint;
+	SUBCASE("Static members") {
+		REQUIRE(blueprint.set_source("# Note.\nstatic func a():\n\tpass\n\n\nfunc b():\n\tpass\n") == OK);
+		const int member = find_member(blueprint, "a");
+		CHECK(blueprint.get_member_text(member) == "# Note.\nstatic func a():\n\tpass");
+		CHECK(blueprint.remove_member(member) == OK);
+		CHECK_FALSE(blueprint.get_source().contains("static"));
+	}
+	SUBCASE("Regions stay") {
+		REQUIRE(blueprint.set_source("#region One\n# Note.\nfunc a():\n\tpass\n#endregion\n") == OK);
+		CHECK(blueprint.get_member_text(find_member(blueprint, "a")) == "# Note.\nfunc a():\n\tpass");
+	}
+	SUBCASE("New cases go before the one for any value") {
+		const String source = "func f(a):\n\tmatch a:\n\t\t1: pass\n\t\t# Rest.\n\t\t_: pass\n";
+		REQUIRE(blueprint.set_source(source) == OK);
+		CHECK(blueprint.add_branch(0, 1) == OK);
+		CHECK(blueprint.get_source() == source.replace("\t\t# Rest.", "\t\tnull:\n\t\t\tpass\n\t\t# Rest."));
+	}
+}
+
 } // namespace TestHEBlueprint
 
 #endif // TOOLS_ENABLED

@@ -151,6 +151,7 @@ void HEBlueprintEditor::edit(ScriptEditorBase *p_editor) {
 	if (previous) {
 		_save_layout();
 		previous->disconnect(SceneStringName(text_changed), callable_mp(this, &HEBlueprintEditor::_text_changed));
+		previous->disconnect("text_set", callable_mp(this, &HEBlueprintEditor::_text_changed));
 	}
 	code_editor = code ? code->get_instance_id() : ObjectID();
 	script_editor = p_editor ? p_editor->get_instance_id() : ObjectID();
@@ -158,6 +159,7 @@ void HEBlueprintEditor::edit(ScriptEditorBase *p_editor) {
 		return;
 	}
 	code->connect(SceneStringName(text_changed), callable_mp(this, &HEBlueprintEditor::_text_changed));
+	code->connect("text_set", callable_mp(this, &HEBlueprintEditor::_text_changed)); // Reloaded from disk.
 	script_path = p_editor->get_edited_resource()->get_path();
 
 	const Ref<GDScriptSyntaxHighlighter> highlighter = details->get_syntax_highlighter();
@@ -192,6 +194,7 @@ void HEBlueprintEditor::_text_changed() {
 	valid = blueprint.set_source(code->get_text(), script_path, true) == OK;
 	if (was_valid && valid) {
 		_carry_positions(before);
+		_save_layout();
 	}
 	_reload();
 }
@@ -204,13 +207,24 @@ void HEBlueprintEditor::_reload() {
 		_show_message(String(), false);
 	}
 	graph_edit->set_visible(valid);
+	const String indent = blueprint.get_indent_unit();
+	details->set_indent_using_spaces(indent != "\t");
+	if (indent != "\t") {
+		details->set_indent_size(indent.length());
+	}
 	_update_members();
 	_select_member_named(current_key);
 }
 
 template <typename F>
 bool HEBlueprintEditor::_edit(F p_edit, const String &p_select) {
-	if (!valid || !_get_code()) {
+	const CodeEdit *code = _get_code();
+	if (!valid || !code) {
+		return false;
+	}
+	if (code->get_text() != blueprint.get_source()) {
+		_text_changed();
+		_show_message(TTR("The script changed. Try the edit again."), true);
 		return false;
 	}
 	const HEBlueprint before = blueprint;
@@ -510,7 +524,10 @@ void HEBlueprintEditor::_show_member(int p_member) {
 		rebuilding = true;
 		for (TreeItem *item = member_tree->get_root(); item; item = item->get_next_in_tree()) {
 			if (item->get_metadata(0).get_type() == Variant::INT && int(item->get_metadata(0)) == p_member) {
+				// The signal would arrive later, and deselect the node that was being edited.
+				member_tree->set_block_signals(true);
 				item->select(0);
+				member_tree->set_block_signals(false);
 			}
 		}
 		rebuilding = false;
@@ -1374,6 +1391,9 @@ void HEBlueprintEditor::_copy() {
 }
 
 void HEBlueprintEditor::_cut() {
+	if (current_graph < 0 || blueprint.get_nodes_text(current_graph, _get_selected()).is_empty()) {
+		return;
+	}
 	_copy();
 	callable_mp(this, &HEBlueprintEditor::_delete_selected).call_deferred();
 }
@@ -1415,15 +1435,15 @@ void HEBlueprintEditor::_details_changed() {
 
 void HEBlueprintEditor::_apply_details() {
 	const String text = details->get_text();
+	const int node = details_node;
+	const int member = current_member;
 	bool applied = false;
-	if (details_node >= 0) {
-		const int node = details_node;
+	if (node >= 0) {
 		applied = _edit([&]() { return blueprint.set_node_text(current_graph, node, text); });
-	} else if (current_member >= 0) {
-		const int member = current_member;
+	} else if (member >= 0) {
 		applied = _edit([&]() { return blueprint.set_member_text(member, text); });
 	}
-	if (!applied) {
+	if (!applied && details_node == node && current_member == member) {
 		details->set_text(text); // Still there to be fixed.
 	}
 }

@@ -191,7 +191,7 @@ private:
 	Error _commit(const String &p_source);
 	Error _apply(LocalVector<Edit> &p_edits);
 	Error _rename(int p_offset, const String &p_name);
-	Error _set_operator(int p_graph, int p_node, const String &p_operator);
+	Error _set_operator(int p_graph, int p_node, int p_field, const String &p_operator);
 	Error _expand_branch(int p_graph, int p_node, int p_branch);
 	Error _expand_statement(int p_graph, int p_node);
 	Error _get_insertion(int p_graph, int p_node, int p_branch, int p_index, const String &p_text, LocalVector<Edit> &r_edits);

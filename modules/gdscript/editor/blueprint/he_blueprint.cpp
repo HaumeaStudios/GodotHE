@@ -88,6 +88,11 @@ static LocalVector<uint8_t> _classify(const String &p_source) {
 	return mask;
 }
 
+// Without a last line break the parser gives wrong positions for the last word.
+static String _close(const String &p_source) {
+	return p_source.ends_with("\n") ? p_source : p_source + "\n";
+}
+
 static bool _is_space(char32_t p_char) {
 	return p_char == ' ' || p_char == '\t' || p_char == '\n' || p_char == '\r' || p_char == '\\';
 }
@@ -212,6 +217,13 @@ struct HEBlueprintText {
 		if (start == i + 1) {
 			return true;
 		}
+		int before = start - 1;
+		while (before >= 0 && mask[before] == TEXT_CODE && _is_space(source[before])) {
+			before--;
+		}
+		if (is_code(before, '.')) {
+			return false; // A method named like a keyword, as in `String.match()`.
+		}
 		const String word = source.substr(start, i + 1 - start);
 		for (const char *keyword : { "if", "elif", "else", "while", "return", "not", "and", "or", "in", "is", "as", "await", "when", "match" }) {
 			if (word == keyword) {
@@ -301,12 +313,17 @@ String HEBlueprint::reindent(const String &p_text, const String &p_from, const S
 
 /* Reading. */
 
+// The function returns whether to go on with what the node contains.
 template <typename F>
 static void _visit(const P::Node *p_node, F &p_function) {
-	if (!p_node) {
+	if (!p_node || !p_function(p_node)) {
 		return;
 	}
-	p_function(p_node);
+	for (const P::AnnotationNode *annotation : p_node->annotations) {
+		for (const P::ExpressionNode *argument : annotation->arguments) {
+			_visit(argument, p_function);
+		}
+	}
 	const auto visit_function = [&](const P::FunctionNode *p_target) {
 		if (!p_target) {
 			return;
@@ -341,7 +358,9 @@ static void _visit(const P::Node *p_node, F &p_function) {
 		} break;
 		case P::Node::CALL: {
 			const P::CallNode *call = static_cast<const P::CallNode *>(p_node);
-			_visit(call->callee, p_function);
+			if (!call->is_super) { // The name of a method of the parent class.
+				_visit(call->callee, p_function);
+			}
 			for (const P::ExpressionNode *argument : call->arguments) {
 				_visit(argument, p_function);
 			}
@@ -352,7 +371,9 @@ static void _visit(const P::Node *p_node, F &p_function) {
 		} break;
 		case P::Node::CLASS: {
 			for (const P::ClassNode::Member &member : static_cast<const P::ClassNode *>(p_node)->members) {
-				if (member.type != P::ClassNode::Member::GROUP) {
+				if (member.type == P::ClassNode::Member::ENUM_VALUE) {
+					_visit(member.enum_value.custom_value, p_function);
+				} else if (member.type != P::ClassNode::Member::GROUP) {
 					_visit(member.get_source_node(), p_function);
 				}
 			}
@@ -864,6 +885,15 @@ struct HEBlueprintBuilder {
 	}
 
 	int add_expression(const P::ExpressionNode *p_expression, int p_parent, const String &p_path) {
+		bool negated = false;
+		if (p_expression->type == P::Node::UNARY_OPERATOR) {
+			// The parser reads `a not in b` and `a is not B` as a negation around the whole text.
+			const P::UnaryOpNode *operation = static_cast<const P::UnaryOpNode *>(p_expression);
+			if (operation->operation == P::UnaryOpNode::OP_LOGIC_NOT && operation->operand && operation->operand->start_line == operation->start_line && operation->operand->start_column == operation->start_column) {
+				p_expression = operation->operand;
+				negated = true;
+			}
+		}
 		const TextSpan span = text->get_span(p_expression);
 		const int id = add_node(HEBlueprint::NODE_VALUE, span, p_path);
 		node(id).statement = false;
@@ -945,7 +975,7 @@ struct HEBlueprintBuilder {
 			} break;
 			case P::Node::TYPE_TEST: {
 				const P::TypeTestNode *test = static_cast<const P::TypeTestNode *>(p_expression);
-				node(id).title = "Is Type";
+				node(id).title = negated ? "Is Not Type" : "Is Type";
 				add_expression_field(id, "Value", test->operand, true, next_row(id));
 				if (test->test_type) {
 					add_text_field(id, "Type", HEBlueprint::FIELD_TYPE, text->get_span(test->test_type), next_row(id));
@@ -977,6 +1007,10 @@ struct HEBlueprintBuilder {
 			const String indent = text->get_indent(p_start);
 			int line = text->get_line_index(p_start);
 			while (line > 0 && text->is_comment_line(line - 1) && text->get_indent(text->lines[line - 1]) == indent) {
+				const String comment = text->source.substr(text->lines[line - 1] + indent.length(), 10);
+				if (comment.begins_with("#region") || comment.begins_with("#endregion")) {
+					break;
+				}
 				line--;
 			}
 			r_block_start = text->lines[line];
@@ -1346,7 +1380,12 @@ struct HEBlueprintBuilder {
 		member.parent = p_parent;
 		member.type = _get_type(p_type);
 		member.detail = _get_type_name(p_type);
-		const TextSpan span = get_statement_span(p_node);
+		TextSpan span = get_statement_span(p_node);
+		// The parser leaves `static` out.
+		const int previous = text->previous(span.start);
+		if (previous >= 5 && text->source.substr(previous - 5, 6) == "static" && (previous == 5 || !is_unicode_identifier_continue(text->source[previous - 6]))) {
+			span.start = previous - 5;
+		}
 		member.start = span.start;
 		member.end = span.end;
 		if (p_identifier) {
@@ -1465,7 +1504,7 @@ Error HEBlueprint::set_source(const String &p_source, const String &p_path, bool
 	base_class = "RefCounted";
 
 	P parser;
-	const Error error = parser.parse(p_source, p_path, false);
+	const Error error = parser.parse(_close(p_source), p_path, false);
 	if (error != OK || !parser.get_tree()) {
 		error_message = "The script can't be parsed.";
 		if (!parser.get_errors().is_empty()) {
@@ -1519,7 +1558,7 @@ Error HEBlueprint::set_source(const String &p_source, const String &p_path, bool
 bool HEBlueprint::is_atomic(const String &p_expression) {
 	const String prefix = "var a = ";
 	const String expression = p_expression.strip_edges();
-	const String test = prefix + expression;
+	const String test = prefix + expression + "\n";
 	P parser;
 	if (parser.parse(test, String(), false) != OK) {
 		return false;
@@ -1568,6 +1607,18 @@ Error HEBlueprint::_apply(LocalVector<Edit> &p_edits) {
 			return p_a.start != p_b.start ? p_a.start < p_b.start : p_a.end < p_b.end;
 		}
 	};
+	if (!closed) {
+		// Whole lines go after the line break added above.
+		for (Edit &edit : p_edits) {
+			const bool removes_lines = edit.text.is_empty() && edit.start < edit.end && (edit.start == 0 || source[edit.start - 1] == '\n');
+			if (edit.end == source.length() && (removes_lines || edit.text.ends_with("\n"))) {
+				if (edit.start == edit.end) {
+					edit.start++;
+				}
+				edit.end++;
+			}
+		}
+	}
 	p_edits.sort_custom<EditOrder>();
 
 	String result;
@@ -1685,26 +1736,25 @@ Error HEBlueprint::insert_statement(int p_graph, int p_node, int p_branch, int p
 	ERR_FAIL_INDEX_V(p_node, int(graphs[p_graph].nodes.size()), ERR_INVALID_PARAMETER);
 	ERR_FAIL_INDEX_V(p_branch, int(graphs[p_graph].nodes[p_node].branches.size()), ERR_INVALID_PARAMETER);
 	const HEBlueprint backup = *this;
+	const auto restore = [&]() {
+		const String message = error_message;
+		*this = backup;
+		return _fail(message);
+	};
 	if (p_node > 0 && _expand_statement(p_graph, p_node) != OK) {
-		return FAILED;
+		return restore();
 	}
 	const Branch branch = graphs[p_graph].nodes[p_node].branches[p_branch];
 	const int neighbor = branch.statements.is_empty() ? -1 : branch.statements[CLAMP(p_index - 1, 0, int(branch.statements.size()) - 1)];
 	const bool expand = branch.inline_body || (neighbor >= 0 && !graphs[p_graph].nodes[neighbor].own_lines);
 	if (branch.present && expand && _expand_branch(p_graph, p_node, p_branch) != OK) {
-		return FAILED;
+		return restore();
 	}
 	LocalVector<Edit> edits;
-	Error error = _get_insertion(p_graph, p_node, p_branch, p_index, p_text, edits);
-	if (error == OK) {
-		error = _apply(edits);
+	if (_get_insertion(p_graph, p_node, p_branch, p_index, p_text, edits) != OK || _apply(edits) != OK) {
+		return restore();
 	}
-	if (error != OK) {
-		const String message = error_message;
-		*this = backup;
-		error_message = message;
-	}
-	return error;
+	return OK;
 }
 
 void HEBlueprint::_get_removal(int p_graph, const LocalVector<int> &p_nodes, LocalVector<Edit> &r_edits) const {
@@ -1746,37 +1796,49 @@ void HEBlueprint::_get_removal(int p_graph, const LocalVector<int> &p_nodes, Loc
 
 Error HEBlueprint::remove_nodes(int p_graph, const LocalVector<int> &p_nodes) {
 	ERR_FAIL_INDEX_V(p_graph, int(graphs.size()), ERR_INVALID_PARAMETER);
-	const HEBlueprint backup = *this;
 	for (const int id : p_nodes) {
 		ERR_FAIL_INDEX_V(id, int(graphs[p_graph].nodes.size()), ERR_INVALID_PARAMETER);
-		if (id > 0 && graphs[p_graph].nodes[id].statement && _expand_statement(p_graph, id) != OK) {
-			const String message = error_message;
-			*this = backup;
-			return _fail(message);
+	}
+	const HEBlueprint backup = *this;
+	const auto restore = [&]() {
+		const String message = error_message;
+		*this = backup;
+		return _fail(message);
+	};
+	HashSet<int> selected;
+	HashSet<String> statement_paths;
+	for (const int id : p_nodes) {
+		selected.insert(id);
+		if (id > 0 && graphs[p_graph].nodes[id].statement) {
+			if (_expand_statement(p_graph, id) != OK) {
+				return restore();
+			}
+			statement_paths.insert(graphs[p_graph].nodes[id].path);
 		}
 	}
-	const Graph &graph = graphs[p_graph];
-	LocalVector<Edit> edits;
-	_get_removal(p_graph, p_nodes, edits);
-	const uint32_t statement_edits = edits.size();
-	for (const int id : p_nodes) {
-		const GraphNode &node = graph.nodes[id];
-		if (node.statement) {
+
+	LocalVector<int> values;
+	for (const int id : selected) {
+		const LocalVector<GraphNode> &nodes = graphs[p_graph].nodes;
+		if (nodes[id].statement) {
 			continue;
 		}
 		// An expression goes away with whatever contains it.
 		bool contained = false;
-		for (uint32_t i = 0; i < statement_edits; i++) {
-			contained = contained || (edits[i].start <= node.start && node.end <= edits[i].end);
+		for (int i = nodes[id].parent; i > 0; i = nodes[i].parent) {
+			contained = contained || selected.has(i);
 		}
-		for (const int other : p_nodes) {
-			const GraphNode &container = graph.nodes[other];
-			contained = contained || (other != id && !container.statement && container.start <= node.start && node.end <= container.end);
+		if (!contained) {
+			values.push_back(id);
 		}
-		if (contained) {
-			continue;
-		}
-		for (const Field &field : graph.nodes[node.parent].fields) {
+	}
+	// From the last one, so the ids of the others stay valid.
+	values.sort();
+	values.reverse();
+	for (const int id : values) {
+		LocalVector<Edit> edits;
+		const Graph &graph = graphs[p_graph];
+		for (const Field &field : graph.nodes[graph.nodes[id].parent].fields) {
 			if (field.from_node == id) {
 				if (field.remove_start >= 0) {
 					edits.push_back({ field.remove_start, field.remove_end, String() });
@@ -1785,14 +1847,20 @@ Error HEBlueprint::remove_nodes(int p_graph, const LocalVector<int> &p_nodes) {
 				}
 			}
 		}
+		if (_apply(edits) != OK) {
+			return restore();
+		}
 	}
-	const Error error = _apply(edits);
-	if (error != OK) {
-		const String message = error_message;
-		*this = backup;
-		error_message = message;
+
+	LocalVector<int> statements;
+	for (uint32_t i = 0; i < graphs[p_graph].nodes.size(); i++) {
+		if (statement_paths.has(graphs[p_graph].nodes[i].path)) {
+			statements.push_back(i);
+		}
 	}
-	return error;
+	LocalVector<Edit> edits;
+	_get_removal(p_graph, statements, edits);
+	return _apply(edits) == OK ? OK : restore();
 }
 
 Error HEBlueprint::move_statement(int p_graph, int p_statement, int p_node, int p_branch, int p_index) {
@@ -1868,17 +1936,46 @@ Error HEBlueprint::add_branch(int p_graph, int p_node) {
 	if (kind != NODE_IF && kind != NODE_MATCH) {
 		return _fail("This node has no branches to add.");
 	}
+	if (kind == NODE_IF && !graphs[p_graph].nodes[p_node].branches[graphs[p_graph].nodes[p_node].branches.size() - 2].present) {
+		return _fail("The block before the new one is empty.");
+	}
 	const HEBlueprint backup = *this;
-	if (_expand_statement(p_graph, p_node) != OK) {
+	const auto restore = [&]() {
+		const String message = error_message;
 		*this = backup;
-		return _fail("This statement shares its line with other code. Edit it in the script.");
+		return _fail(message);
+	};
+	if (_expand_statement(p_graph, p_node) != OK) {
+		return restore();
 	}
 	const String unit = get_indent_unit();
 	const GraphNode &node = graphs[p_graph].nodes[p_node];
 	LocalVector<Edit> edits;
 	if (kind == NODE_MATCH) {
-		const String indent = _line_indent(node.start) + unit;
-		edits.push_back({ node.block_end, node.block_end, indent + "null:\n" + indent + unit + "pass\n" });
+		String indent = _line_indent(node.start) + unit;
+		int offset = node.block_end;
+		String last_case;
+		for (const Field &field : node.fields) {
+			if (field.label == "Case") {
+				last_case = field.text;
+			}
+		}
+		if (last_case == "_" || (last_case.begins_with("var ") && last_case.substr(4).strip_edges().is_valid_unicode_identifier())) {
+			// Nothing runs after a case that accepts any value.
+			const HEBlueprintText text(source);
+			const int header = node.branches[node.branches.size() - 1].header;
+			indent = _line_indent(header);
+			int line = text.get_line_index(header);
+			while (line > 0 && text.get_indent(text.lines[line - 1]) == indent) {
+				const char32_t first = source[text.lines[line - 1] + indent.length()];
+				if (first != '#' && first != '@') {
+					break;
+				}
+				line--;
+			}
+			offset = text.lines[line];
+		}
+		edits.push_back({ offset, offset, indent + "null:\n" + indent + unit + "pass\n" });
 	} else {
 		// Right after the last condition, before any `else`.
 		const Branch &last = node.branches[node.branches.size() - 2];
@@ -1888,7 +1985,7 @@ Error HEBlueprint::add_branch(int p_graph, int p_node) {
 		const String indent = _line_indent(node.start);
 		edits.push_back({ offset, offset, indent + "elif true:\n" + indent + unit + "pass\n" });
 	}
-	return _apply(edits);
+	return _apply(edits) == OK ? OK : restore();
 }
 
 Error HEBlueprint::_rename(int p_offset, const String &p_name) {
@@ -1896,7 +1993,7 @@ Error HEBlueprint::_rename(int p_offset, const String &p_name) {
 		return _fail(vformat("\"%s\" is not a valid name.", p_name));
 	}
 	P parser;
-	if (parser.parse(source, path, false) != OK) {
+	if (parser.parse(_close(source), path, false) != OK) {
 		return _fail("The script can't be parsed.");
 	}
 	const HEBlueprintText text(source);
@@ -1907,6 +2004,8 @@ Error HEBlueprint::_rename(int p_offset, const String &p_name) {
 	const P::Node *local = nullptr;
 	const P::ClassNode *owner = nullptr;
 	StringName old_name;
+	bool shared = false; // Whether inner classes can use the member.
+	const P::Node *container = nullptr; // Member of a class where the name is.
 	auto find = [&](const P::Node *p_node) {
 		switch (p_node->type) {
 			case P::Node::VARIABLE:
@@ -1929,6 +2028,7 @@ Error HEBlueprint::_rename(int p_offset, const String &p_name) {
 				const P::ClassNode *candidate = static_cast<const P::ClassNode *>(p_node);
 				for (const P::ClassNode::Member &member : candidate->members) {
 					const P::IdentifierNode *identifier = nullptr;
+					bool is_shared = true;
 					switch (member.type) {
 						case P::ClassNode::Member::CLASS:
 							identifier = member.m_class->identifier;
@@ -1941,12 +2041,15 @@ Error HEBlueprint::_rename(int p_offset, const String &p_name) {
 							break;
 						case P::ClassNode::Member::FUNCTION:
 							identifier = member.function->identifier;
+							is_shared = member.function->is_static;
 							break;
 						case P::ClassNode::Member::SIGNAL:
 							identifier = member.signal->identifier;
+							is_shared = false;
 							break;
 						case P::ClassNode::Member::VARIABLE:
 							identifier = member.variable->identifier;
+							is_shared = member.variable->is_static;
 							break;
 						default:
 							break;
@@ -1954,16 +2057,78 @@ Error HEBlueprint::_rename(int p_offset, const String &p_name) {
 					if (is_target(identifier)) {
 						owner = candidate;
 						old_name = identifier->name;
+						shared = is_shared;
+					}
+					if (member.type != P::ClassNode::Member::GROUP) {
+						const TextSpan span = text.get_span(member.get_source_node());
+						if (span.start <= p_offset && p_offset < span.end) {
+							container = member.get_source_node();
+						}
 					}
 				}
 			} break;
 			default:
 				break;
 		}
+		return true;
 	};
 	_visit(parser.get_tree(), find);
 	if (old_name == StringName()) {
 		return _fail("The name can't be changed here.");
+	}
+	const StringName new_name = p_name;
+	if (new_name == old_name) {
+		return OK;
+	}
+
+	// Inside some inner classes the name is out of reach, or it is another member.
+	const auto is_reachable = [&](const P::ClassNode *p_class) {
+		return !owner || p_class == owner || (shared && !p_class->has_member(old_name));
+	};
+	const P::Node *scope = parser.get_tree();
+	if (owner) {
+		scope = owner;
+	} else if (container) {
+		scope = container;
+	}
+
+	// The script would still be valid if the new name hid something else, but it would do another thing.
+	bool taken = false;
+	auto find_new_name = [&](const P::Node *p_node) {
+		switch (p_node->type) {
+			case P::Node::IDENTIFIER: {
+				taken = taken || static_cast<const P::IdentifierNode *>(p_node)->name == new_name;
+			} break;
+			case P::Node::VARIABLE:
+			case P::Node::CONSTANT:
+			case P::Node::PARAMETER: {
+				const P::IdentifierNode *identifier = static_cast<const P::AssignableNode *>(p_node)->identifier;
+				taken = taken || (identifier && identifier->name == new_name);
+			} break;
+			case P::Node::FOR: {
+				const P::IdentifierNode *variable = static_cast<const P::ForNode *>(p_node)->variable;
+				taken = taken || (variable && variable->name == new_name);
+			} break;
+			case P::Node::MATCH_BRANCH: {
+				for (const P::PatternNode *pattern : static_cast<const P::MatchBranchNode *>(p_node)->patterns) {
+					taken = taken || pattern->binds.has(new_name);
+				}
+			} break;
+			case P::Node::CLASS: {
+				const P::ClassNode *candidate = static_cast<const P::ClassNode *>(p_node);
+				if (!is_reachable(candidate)) {
+					return false;
+				}
+				taken = taken || candidate->has_member(new_name);
+			} break;
+			default:
+				break;
+		}
+		return true;
+	};
+	_visit(scope, find_new_name);
+	if (taken) {
+		return _fail(vformat("The name \"%s\" is already used here.", p_name));
 	}
 
 	LocalVector<Edit> edits;
@@ -1989,16 +2154,23 @@ Error HEBlueprint::_rename(int p_offset, const String &p_name) {
 			}
 		} else if (owner && p_node->type == P::Node::SUBSCRIPT) {
 			const P::SubscriptNode *subscript = static_cast<const P::SubscriptNode *>(p_node);
-			if (subscript->is_attribute && subscript->base && subscript->base->type == P::Node::SELF && subscript->attribute && subscript->attribute->name == old_name) {
+			if (subscript->is_attribute && subscript->base && subscript->base->type == P::Node::SELF && static_cast<const P::SelfNode *>(subscript->base)->current_class == owner && subscript->attribute && subscript->attribute->name == old_name) {
 				add_identifier(subscript->attribute);
 			}
+		} else if (p_node->type == P::Node::CLASS) {
+			const P::ClassNode *candidate = static_cast<const P::ClassNode *>(p_node);
+			if (shared && candidate != owner && !candidate->extends.is_empty() && candidate->extends[0]->name == old_name) {
+				add_identifier(candidate->extends[0]);
+			}
+			return is_reachable(candidate);
 		}
+		return true;
 	};
-	_visit(owner ? static_cast<const P::Node *>(owner) : parser.get_tree(), collect);
+	_visit(scope, collect);
 	return _apply(edits);
 }
 
-Error HEBlueprint::_set_operator(int p_graph, int p_node, const String &p_operator) {
+Error HEBlueprint::_set_operator(int p_graph, int p_node, int p_field, const String &p_operator) {
 	const GraphNode &node = graphs[p_graph].nodes[p_node];
 	const Field *left = nullptr;
 	const Field *right = nullptr;
@@ -2010,22 +2182,40 @@ Error HEBlueprint::_set_operator(int p_graph, int p_node, const String &p_operat
 	ERR_FAIL_COND_V(!left || !right, ERR_BUG);
 
 	// Another operator can bind in another way, so the parts keep their meaning with parentheses.
-	const auto get_operand = [&](const Field *p_field) {
-		const String text = source.substr(p_field->start, p_field->end - p_field->start);
-		return is_atomic(text) ? text : "(" + text + ")";
+	const auto needs_parentheses = [&](const Field *p_operand) {
+		return node.kind != NODE_ASSIGNMENT && !is_atomic(source.substr(p_operand->start, p_operand->end - p_operand->start));
 	};
-	String text = get_operand(left) + " " + p_operator.strip_edges() + " " + get_operand(right);
-	if (node.kind == NODE_ASSIGNMENT) {
-		text = source.substr(left->start, left->end - left->start) + " " + p_operator.strip_edges() + " " + source.substr(right->start, right->end - right->start);
-	} else {
+	const bool wrap_left = needs_parentheses(left);
+	const bool wrap_right = needs_parentheses(right);
+	bool wrap = false;
+	if (node.kind != NODE_ASSIGNMENT) {
 		for (const Field &field : graphs[p_graph].nodes[node.parent].fields) {
-			if (field.from_node == p_node && field.operand && field.start == node.start && field.end == node.end) {
-				text = "(" + text + ")";
-			}
+			wrap = wrap || (field.from_node == p_node && field.operand && field.start == node.start && field.end == node.end);
 		}
 	}
+
+	const Field &old = node.fields[p_field];
+	String text = p_operator.strip_edges();
+	if (old.start > 0 && !_is_space(source[old.start - 1])) {
+		text = " " + text;
+	}
+	if (old.end < source.length() && !_is_space(source[old.end])) {
+		text += " ";
+	}
 	LocalVector<Edit> edits;
-	edits.push_back({ node.start, node.end, text });
+	edits.push_back({ old.start, old.end, text });
+	if (wrap || wrap_left) {
+		edits.push_back({ left->start, left->start, wrap && wrap_left ? "((" : "(" });
+	}
+	if (wrap_left) {
+		edits.push_back({ left->end, left->end, ")" });
+	}
+	if (wrap_right) {
+		edits.push_back({ right->start, right->start, "(" });
+	}
+	if (wrap || wrap_right) {
+		edits.push_back({ right->end, right->end, wrap && wrap_right ? "))" : ")" });
+	}
 	return _apply(edits);
 }
 
@@ -2053,9 +2243,13 @@ Error HEBlueprint::set_field(int p_graph, int p_node, int p_field, const String 
 		return _rename(field.start, text);
 	}
 	if (field.kind == FIELD_OPERATOR) {
-		return _set_operator(p_graph, p_node, text);
+		return _set_operator(p_graph, p_node, p_field, text);
 	}
-	const bool wrap = field.kind == FIELD_EXPRESSION && field.operand && !is_atomic(text);
+	// The text of a field leaves out the parentheses around it, which code with several lines can need.
+	const bool grouped = field.present && field.end - field.start != field.text.length();
+	const bool is_lambda = text.begins_with("func(") || text.begins_with("func ");
+	const bool needs_group = field.operand || (grouped && !is_lambda && text.contains_char('\n'));
+	const bool wrap = field.kind == FIELD_EXPRESSION && needs_group && !is_atomic(text);
 	edits.push_back({ field.start, field.end, field.prefix + (wrap ? "(" + text + ")" : text) + field.suffix });
 	return _apply(edits);
 }
@@ -2072,9 +2266,10 @@ Error HEBlueprint::connect_value(int p_graph, int p_from, int p_output, int p_to
 		return set_field(p_graph, p_to, p_field, output.name);
 	}
 	const GraphNode &from = graph.nodes[p_from];
-	const Field &field = graph.nodes[p_to].fields[p_field];
-	if (field.start >= from.start && field.end <= from.end) {
-		return _fail("A value can't depend on itself.");
+	for (int i = p_to; i >= 0 && !graph.nodes[i].statement; i = graph.nodes[i].parent) {
+		if (i == p_from) {
+			return _fail("A value can't depend on itself.");
+		}
 	}
 	return set_field(p_graph, p_to, p_field, source.substr(from.start, from.end - from.start));
 }
