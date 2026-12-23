@@ -222,5 +222,6 @@ HEMCPDock::HEMCPDock() {
 	server = memnew(HEMCPServer);
 	server->connect("state_changed", callable_mp(this, &HEMCPDock::_update));
 	server->connect("tool_called", callable_mp(this, &HEMCPDock::_tool_called));
-	add_child(server);
+	// Not a child of the dock, which leaves the tree when it is moved or closed.
+	EditorNode::get_singleton()->add_child(server);
 }

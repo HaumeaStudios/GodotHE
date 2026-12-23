@@ -37,6 +37,7 @@
 #include "editor/editor_interface.h"
 #include "editor/editor_node.h"
 #include "editor/editor_undo_redo_manager.h"
+#include "editor/script/script_editor_plugin.h"
 #include "scene/2d/camera_2d.h"
 #include "scene/3d/camera_3d.h"
 #include "scene/3d/visual_instance_3d.h"
@@ -112,6 +113,8 @@ static Node *build_ui(HEMCPTools *p_tools, HEMCPOps::Call p_call, const Dictiona
 			valid = false;
 		} else {
 			control->set_anchors_and_offsets_preset(Control::LayoutPreset(preset), Control::PRESET_MODE_MINSIZE, p_spec.get("margin", 0));
+			// Its size is not known until it has its properties and children.
+			control->set_grow_direction_preset(Control::LayoutPreset(preset));
 		}
 	}
 	const Variant properties = p_spec.get("properties", Dictionary());
@@ -269,13 +272,17 @@ void HEMCPOps::register_scene(HEMCPTools *p_tools) {
 		}
 		copy->set_name(get_string(c, "name", node->get_name()).validate_node_name());
 		EditorUndoRedoManager *undo_redo = begin(vformat("Duplicate %s", node->get_name()));
-		add_node(undo_redo, node->get_parent(), copy);
+		undo_redo->add_do_method(node->get_parent(), "add_child", copy, true);
+		undo_redo->add_do_method(copy, "set_owner", get_root());
 		for (const KeyValue<const Node *, Node *> &kv : map) {
-			if (kv.value != copy && kv.key->get_owner() == get_root()) {
+			// The nodes without an owner are not part of the scene, such as the ones that a tool script adds.
+			if (kv.value != copy && kv.key->get_owner() && !kv.value->get_owner()) {
 				undo_redo->add_do_method(kv.value, "set_owner", get_root());
 			}
 		}
-		undo_redo->add_do_method(node->get_parent(), "move_child", copy, node->get_index() + 1);
+		undo_redo->add_do_method(node->get_parent(), "move_child", copy, node->get_index(false) + 1);
+		undo_redo->add_do_reference(copy);
+		undo_redo->add_undo_method(node->get_parent(), "remove_child", copy);
 		undo_redo->commit_action();
 		finish_node(t, c, copy); });
 	t->_add_operation("node", "group_add", EDIT, "path:string! group:string!", "Adds a node to a group.", HE_MCP_OP {
@@ -284,7 +291,11 @@ void HEMCPOps::register_scene(HEMCPTools *p_tools) {
 		if (!node) {
 			return;
 		}
-		if (group.is_empty() || node->is_in_group(group)) {
+		if (group.is_empty()) {
+			c->fail("The group needs a name.");
+			return;
+		}
+		if (node->is_in_group(group)) {
 			c->finish(vformat("It is already in \"%s\".", group));
 			return;
 		}
@@ -351,6 +362,10 @@ void HEMCPOps::register_scene(HEMCPTools *p_tools) {
 		}
 		if (FileAccess::exists(path) && !bool(c->arguments.get("overwrite", false)) && path != get_root()->get_scene_file_path()) {
 			c->fail(vformat("\"%s\" already exists. Use \"overwrite\" to replace it.", path));
+			return;
+		}
+		if (path != get_root()->get_scene_file_path() && EditorInterface::get_singleton()->get_open_scenes().has(path)) {
+			c->fail(vformat("\"%s\" is open. Close it first with scene.close.", path));
 			return;
 		}
 		stop_previews(t);
@@ -447,6 +462,10 @@ void HEMCPOps::register_scene(HEMCPTools *p_tools) {
 		}
 		if (FileAccess::exists(path) && !bool(c->arguments.get("overwrite", false))) {
 			c->fail(vformat("\"%s\" already exists. Use \"overwrite\" to replace it.", path));
+			return;
+		}
+		if (ScriptEditor::get_singleton()->get_unsaved_files().has(path)) {
+			c->fail(vformat("%s has unsaved changes in the script editor.", path));
 			return;
 		}
 		String code = vformat("extends %s\n\n\nfunc _draw() -> void:\n", node->get_class());
@@ -598,6 +617,15 @@ void HEMCPOps::register_scene(HEMCPTools *p_tools) {
 			c->fail("The camera can't be moved under that node.");
 			return;
 		}
+		if (camera->get_parent() != target) {
+			if (camera->get_owner() != get_root()) {
+				c->fail("The camera belongs to an instantiated scene and can't be moved out of it.");
+				return;
+			}
+			if (!t->_check_owned(c, camera)) {
+				return;
+			}
+		}
 		Changes changes;
 		if (c->arguments.get("reset", true)) {
 			changes.push_back({ "transform", Transform2D() });
@@ -610,11 +638,11 @@ void HEMCPOps::register_scene(HEMCPTools *p_tools) {
 		EditorUndoRedoManager *undo_redo = begin("Follow with Camera");
 		if (camera->get_parent() != target) {
 			undo_redo->add_do_method(camera, "reparent", target, true);
+			undo_redo->add_do_method(camera, "set_owner", get_root());
 			undo_redo->add_undo_method(camera, "reparent", camera->get_parent(), true);
-			undo_redo->add_undo_method(camera->get_parent(), "move_child", camera, camera->get_index());
+			undo_redo->add_undo_method(camera->get_parent(), "move_child", camera, camera->get_index(false));
 			undo_redo->add_undo_method(camera, "set_owner", get_root());
 		}
-		undo_redo->add_do_method(camera, "set_owner", get_root());
 		add_changes(undo_redo, camera, changes);
 		undo_redo->commit_action();
 		c->finish(describe_camera(camera)); });

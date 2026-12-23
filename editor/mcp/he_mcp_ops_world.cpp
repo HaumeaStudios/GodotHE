@@ -287,11 +287,20 @@ static bool get_cell(HEMCPOps::Call p_call, const Variant &p_value, int p_size, 
 	return valid;
 }
 
+// Bigger coordinates are cut when the cells are stored.
+static bool is_cell_in_range(const Vector3i &p_cell) {
+	return p_cell == p_cell.clampi(INT16_MIN, INT16_MAX);
+}
+
 // Cells given one by one or as an area.
 static bool get_cells(HEMCPOps::Call p_call, int p_size, Vector<Vector3i> &r_cells) {
 	for (const Variant &item : Array(p_call->arguments.get("cells", Array()))) {
 		Vector3i cell;
 		if (!get_cell(p_call, item, p_size, cell)) {
+			return false;
+		}
+		if (!is_cell_in_range(cell)) {
+			p_call->fail("Cells go from -32768 to 32767.");
 			return false;
 		}
 		r_cells.push_back(cell);
@@ -302,8 +311,13 @@ static bool get_cells(HEMCPOps::Call p_call, int p_size, Vector<Vector3i> &r_cel
 		if (!get_cell(p_call, p_call->arguments.get("from", Variant()), p_size, from) || !get_cell(p_call, p_call->arguments.get("size", Variant()), p_size, size)) {
 			return false;
 		}
-		if (size.x < 1 || size.y < 1 || size.z < 1 || int64_t(size.x) * size.y * size.z > 1000000) {
+		const int limit = 1 << 16;
+		if (size.x < 1 || size.y < 1 || size.z < 1 || size.x > limit || size.y > limit || size.z > limit || int64_t(size.x) * size.y * size.z > 1000000) {
 			p_call->fail("The area is empty or too big.");
+			return false;
+		}
+		if (!is_cell_in_range(from) || !is_cell_in_range(from + size - Vector3i(1, 1, 1))) {
+			p_call->fail("Cells go from -32768 to 32767.");
 			return false;
 		}
 		for (int z = 0; z < size.z; z++) {
@@ -505,9 +519,19 @@ void HEMCPOps::register_world(HEMCPTools *p_tools) {
 				c->fail(error);
 				return;
 			}
+			Variant material;
+			const bool has_material = c->arguments.has("material");
+			if (has_material && !convert_property(t, node, "material_override", c->arguments["material"], material, error)) {
+				c->fail(error);
+				return;
+			}
 			EditorUndoRedoManager *undo_redo = begin("Change Draw Pass");
 			undo_redo->add_do_property(node, "draw_passes", pass);
 			undo_redo->add_do_property(node, mesh_property, mesh);
+			if (has_material) {
+				undo_redo->add_do_property(node, "material_override", material);
+				undo_redo->add_undo_property(node, "material_override", node->get("material_override"));
+			}
 			undo_redo->add_undo_property(node, "draw_passes", node->get("draw_passes"));
 			undo_redo->commit_action();
 		} else if (!change(t, c, node, values, "Change Particle Look")) {
@@ -787,6 +811,10 @@ void HEMCPOps::register_world(HEMCPTools *p_tools) {
 			}
 			Array tiles = c->arguments.get("tiles", Array());
 			if (tiles.is_empty()) {
+				if (int64_t(grid.x) * grid.y > 65536) {
+					c->fail(vformat("The image has %d columns and %d rows, which are too many. Give the \"tiles\" to use or a bigger \"tile_size\".", grid.x, grid.y));
+					return;
+				}
 				tiles = Array();
 				for (int y = 0; y < grid.y; y++) {
 					for (int x = 0; x < grid.x; x++) {
@@ -883,6 +911,10 @@ void HEMCPOps::register_world(HEMCPTools *p_tools) {
 		}
 		const bool is_3d = node->is_class("NavigationRegion3D");
 		const Ref<Resource> mesh = node->get(is_3d ? "navigation_mesh" : "navigation_polygon");
+		if (mesh.is_null()) {
+			c->fail("The navigation was removed before it was calculated.");
+			return;
+		}
 		Dictionary result;
 		result["polygons"] = mesh->call("get_polygon_count");
 		result["vertices"] = PackedVector3Array(is_3d ? mesh->call("get_vertices") : Variant()).size();
@@ -904,10 +936,14 @@ void HEMCPOps::register_world(HEMCPTools *p_tools) {
 			if (!region) {
 				return;
 			}
+			if (!region->is_class("NavigationRegion3D") && !region->is_class("NavigationRegion2D")) {
+				c->fail("The node is not a navigation region.");
+				return;
+			}
 		}
 		const Variant from_value = c->arguments["from"];
 		const int numbers = from_value.get_type() == Variant::ARRAY ? Array(from_value).size() : (from_value.get_type() == Variant::DICTIONARY ? Dictionary(from_value).size() : 0);
-		const bool is_3d = region ? region->is_class("NavigationRegion3D") : numbers == 3;
+		const bool is_3d = region ? region->is_class("NavigationRegion3D") : (numbers == 3 || (from_value.is_string() && String(from_value).strip_edges().begins_with("Vector3")));
 		const Variant::Type type = is_3d ? Variant::VECTOR3 : Variant::VECTOR2;
 		Variant from;
 		Variant to;

@@ -39,17 +39,20 @@
 #include "core/io/file_access.h"
 #include "core/io/json.h"
 #include "core/io/resource_loader.h"
+#include "core/io/resource_uid.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/object/editor_language.h"
 #include "core/object/script_language.h"
 #include "core/os/os.h"
+#include "core/string/string_builder.h"
 #include "core/variant/variant_parser.h"
 #include "editor/debugger/editor_debugger_node.h"
 #include "editor/debugger/editor_debugger_plugin.h"
 #include "editor/debugger/script_editor_debugger.h"
 #include "editor/doc/doc_tools.h"
 #include "editor/doc/editor_help.h"
+#include "editor/docks/scene_tree_dock.h"
 #include "editor/editor_data.h"
 #include "editor/editor_interface.h"
 #include "editor/editor_log.h"
@@ -62,6 +65,8 @@
 #include "scene/debugger/scene_debugger_object.h"
 #include "scene/main/viewport.h"
 #include "scene/resources/packed_scene.h"
+#include "scene/resources/shader.h"
+#include "scene/resources/shader_include.h"
 #include "scene/resources/texture.h"
 
 static constexpr int MAX_LOGS = 5000;
@@ -74,7 +79,7 @@ HEMCPTools *HEMCPTools::singleton = nullptr;
 void HEMCPCall::finish(const Variant &p_result) {
 	Dictionary text;
 	text["type"] = "text";
-	text["text"] = p_result.is_string() ? String(p_result) : JSON::stringify(p_result, "  ", false, true);
+	text["text"] = p_result.is_string() ? String(p_result) : HEMCPTools::stringify(p_result, "  ");
 	content.push_back(text);
 	done = true;
 }
@@ -114,7 +119,32 @@ void HEMCPCall::wait(uint64_t p_msec) {
 
 // Conversions.
 
-Variant HEMCPTools::to_json(const Variant &p_value, const Node *p_root) {
+String HEMCPTools::stringify(const Variant &p_value, const String &p_indent) {
+	const String text = JSON::stringify(p_value, p_indent, false, true);
+	StringBuilder result;
+	int copied = 0;
+	for (int i = 0; i < text.length(); i++) {
+		int length = 1;
+		char32_t character = text[i];
+		if (character == '\\' && i + 1 < text.length()) {
+			length = 2;
+			character = text[i + 1] == 'v' ? '\v' : ' ';
+		}
+		if (character < 0x20 && character != '\n') {
+			result += text.substr(copied, i - copied);
+			result += "\\u" + String::num_int64(character, 16).lpad(4, "0");
+			copied = i + length;
+		}
+		i += length - 1;
+	}
+	result += text.substr(copied);
+	return result.as_string();
+}
+
+Variant HEMCPTools::to_json(const Variant &p_value, const Node *p_root, int p_depth) {
+	if (p_depth > 64) {
+		return "...";
+	}
 	switch (p_value.get_type()) {
 		case Variant::NIL:
 		case Variant::BOOL:
@@ -149,14 +179,14 @@ Variant HEMCPTools::to_json(const Variant &p_value, const Node *p_root) {
 		case Variant::ARRAY: {
 			Array result;
 			for (const Variant &item : Array(p_value)) {
-				result.push_back(to_json(item, p_root));
+				result.push_back(to_json(item, p_root, p_depth + 1));
 			}
 			return result;
 		}
 		case Variant::DICTIONARY: {
 			Dictionary result;
 			for (const KeyValue<Variant, Variant> &kv : Dictionary(p_value)) {
-				result[kv.key.is_string() ? String(kv.key) : kv.key.stringify()] = to_json(kv.value, p_root);
+				result[kv.key.is_string() ? String(kv.key) : kv.key.stringify()] = to_json(kv.value, p_root, p_depth + 1);
 			}
 			return result;
 		}
@@ -170,8 +200,12 @@ Variant HEMCPTools::to_json(const Variant &p_value, const Node *p_root) {
 
 static bool parse_variant(const String &p_text, Variant &r_value) {
 	// Objects are created by class name, never from text.
-	if (p_text.contains("Object(") || p_text.contains("Resource(")) {
-		return false;
+	const String compact = p_text.remove_chars(" \t\r\n");
+	const bool has_comments = p_text.contains_char(';');
+	for (const String name : { "Object", "Resource" }) {
+		if (compact.contains(has_comments ? name : name + "(")) {
+			return false;
+		}
 	}
 	VariantParser::StreamString stream;
 	stream.s = p_text;
@@ -195,24 +229,34 @@ bool HEMCPTools::_convert_property(Object *p_object, const String &p_property, c
 		// Properties outside the editor list, such as a script's plain "var" or sub properties
 		// like "position:x", keep the type they already have on the object.
 		bool valid = false;
-		const Variant current = p_object->get_indexed(NodePath(p_property).get_as_property_path().get_subnames(), &valid);
+		const Vector<StringName> names = NodePath(p_property).get_as_property_path().get_subnames();
+		if (names.size() > 1) {
+			Object *owner = p_object->get_indexed(names.slice(0, names.size() - 1), &valid).get_validated_object();
+			if (valid && owner) {
+				return _convert_property(owner, names[names.size() - 1], p_value, r_value, r_error);
+			}
+		}
+		const Variant current = p_object->get_indexed(names, &valid);
 		if (!valid) {
 			r_error = vformat("%s has no property \"%s\".", p_object->get_class(), p_property);
 			return false;
 		}
-		r_value = p_value;
-		if (current.get_type() != Variant::NIL && !Variant::can_convert(p_value.get_type(), current.get_type())) {
-			r_error = vformat("\"%s\" expects a value of type %s.", p_property, Variant::get_type_name(current.get_type()));
-			return false;
-		}
-		return true;
+		return _convert_value(PropertyInfo(current.get_type(), p_property), p_value, r_value, r_error);
 	}
 	if (info->usage & PROPERTY_USAGE_READ_ONLY) {
 		r_error = vformat("\"%s\" is read only.", p_property);
 		return false;
 	}
 
-	return _convert_value(*info, p_value, r_value, r_error);
+	if (!_convert_value(*info, p_value, r_value, r_error)) {
+		return false;
+	}
+	// Its setter has no limits.
+	if (p_property == "input_count" && p_object->is_class("AnimationNodeTransition") && (int64_t(r_value) < 0 || int64_t(r_value) > 32)) {
+		r_error = "\"input_count\" goes from 0 to 32.";
+		return false;
+	}
+	return true;
 }
 
 bool HEMCPTools::_convert_value(const PropertyInfo &p_info, const Variant &p_value, Variant &r_value, String &r_error) const {
@@ -274,7 +318,12 @@ bool HEMCPTools::_convert_value(const PropertyInfo &p_info, const Variant &p_val
 		for (const char *key : { "position", "size" }) {
 			if (fields.has(key)) {
 				if (fields[key].get_type() == Variant::DICTIONARY) {
-					numbers.append_array(Dictionary(fields[key]).values());
+					const Dictionary axes = fields[key];
+					for (const char *axis : { "x", "y", "z" }) {
+						if (axes.has(axis)) {
+							numbers.push_back(axes[axis]);
+						}
+					}
 				} else {
 					numbers.append_array(fields[key]);
 				}
@@ -306,6 +355,10 @@ bool HEMCPTools::_convert_value(const PropertyInfo &p_info, const Variant &p_val
 			}
 			if (!text.begins_with("res://") && !text.begins_with("uid://")) {
 				r_error = vformat("\"%s\" expects a resource path or a dictionary with a \"class\".", p_property);
+				return false;
+			}
+			r_error = _get_path_error(ResourceUID::ensure_path(text).get_slice("::", 0), false);
+			if (!r_error.is_empty()) {
 				return false;
 			}
 			resource = ResourceLoader::load(text);
@@ -489,18 +542,41 @@ bool HEMCPTools::_check_editable(const Ref<HEMCPCall> &p_call, Node *p_node) con
 	return false;
 }
 
-bool HEMCPTools::_check_path(const Ref<HEMCPCall> &p_call, const String &p_path, bool p_write) const {
+// Nodes of the base of an inherited scene can be changed, but not removed, moved or renamed: the scene can't store it.
+bool HEMCPTools::_check_owned(const Ref<HEMCPCall> &p_call, Node *p_node) const {
+	Node *root = EditorInterface::get_singleton()->get_edited_scene_root();
+	const Ref<SceneState> state = root->get_scene_inherited_state();
+	if (p_node != root && state.is_valid() && state->find_node_by_path(root->get_path_to(p_node)) >= 0) {
+		p_call->fail(vformat("\"%s\" comes from the scene that this one inherits. Change it there.", root->get_path_to(p_node)));
+		return false;
+	}
+	return true;
+}
+
+String HEMCPTools::_get_path_error(const String &p_path, bool p_write) {
 	const String path = p_path.simplify_path();
-	if (!path.begins_with("res://") || path.contains("..") || path.contains("\\") || path.substr(6).contains_char(':')) {
-		p_call->fail("Paths must be inside the project and start with res://.");
-		return false;
+	if (!path.begins_with("res://") || path.contains("..") || path.contains_char('\\') || path.substr(6).contains_char(':')) {
+		return "Paths must be inside the project and start with res://.";
 	}
-	if (path == "res://.godot" || path.begins_with("res://.godot/")) {
-		p_call->fail("The .godot folder is private to the editor.");
-		return false;
+	// What follows compares the path as it was given, and so do the tools.
+	if (path != "res://" && path != p_path.trim_suffix("/")) {
+		return "Write the path without \".\" or repeated slashes.";
 	}
-	if (p_write && path.get_file() == "project.godot") {
-		p_call->fail("Use project_setting_set to change the project settings.");
+	const String folder = path.trim_prefix("res://").get_slicec('/', 0);
+	const String data_folder = ProjectSettings::get_singleton()->get_project_data_dir_name();
+	if (!folder.is_empty() && (folder.nocasecmp_to(".godot") == 0 || folder.nocasecmp_to(data_folder) == 0 || DirAccess::create(DirAccess::ACCESS_RESOURCES)->is_equivalent("res://" + folder, "res://" + data_folder))) {
+		return vformat("The %s folder is private to the editor.", data_folder);
+	}
+	if (p_write && path.nocasecmp_to("res://project.godot") == 0) {
+		return "Use project_setting_set to change the project settings.";
+	}
+	return String();
+}
+
+bool HEMCPTools::_check_path(const Ref<HEMCPCall> &p_call, const String &p_path, bool p_write) const {
+	const String error = _get_path_error(p_path, p_write);
+	if (!error.is_empty()) {
+		p_call->fail(error);
 		return false;
 	}
 	return true;
@@ -953,7 +1029,7 @@ void HEMCPTools::_read_file(const Ref<HEMCPCall> &p_call) {
 	}
 	const Vector<uint8_t> bytes = file->get_buffer(file->get_length());
 	String text;
-	if (bytes.has(0) || text.append_utf8((const char *)bytes.ptr(), bytes.size()) != OK) {
+	if (!bytes.is_empty() && (bytes.has(0) || text.append_utf8((const char *)bytes.ptr(), bytes.size()) != OK)) {
 		p_call->fail(vformat("\"%s\" is not a text file.", path));
 		return;
 	}
@@ -1281,12 +1357,31 @@ void HEMCPTools::_scene_open(const Ref<HEMCPCall> &p_call) {
 	p_call->finish(_describe_node(root, root, 32, budget));
 }
 
-static Node *create_node(const Ref<HEMCPCall> &p_call, const String &p_class) {
+static bool contains_scene(Node *p_node, const String &p_path) {
+	if (p_node->get_scene_file_path() == p_path) {
+		return true;
+	}
+	for (int i = 0; i < p_node->get_child_count(); i++) {
+		if (contains_scene(p_node->get_child(i), p_path)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static Node *create_node(const Ref<HEMCPCall> &p_call, const String &p_class, bool p_in_open_scene = true) {
 	if (p_class.begins_with("res://") || p_class.begins_with("uid://")) {
 		const Ref<PackedScene> scene = ResourceLoader::load(p_class);
 		Node *node = scene.is_valid() ? scene->instantiate(PackedScene::GEN_EDIT_STATE_INSTANCE) : nullptr;
 		if (!node) {
 			p_call->fail(vformat("\"%s\" is not a scene that can be instantiated.", p_class));
+			return nullptr;
+		}
+		const Node *root = p_in_open_scene ? EditorInterface::get_singleton()->get_edited_scene_root() : nullptr;
+		if (root && !root->get_scene_file_path().is_empty() && contains_scene(node, root->get_scene_file_path())) {
+			p_call->fail("A scene cannot contain itself.");
+			memdelete(node);
+			return nullptr;
 		}
 		return node;
 	}
@@ -1322,7 +1417,7 @@ void HEMCPTools::_scene_new(const Ref<HEMCPCall> &p_call) {
 		p_call->fail(vformat("\"%s\" already exists.", path));
 		return;
 	}
-	Node *node = create_node(p_call, p_call->arguments.get("root_class", "Node"));
+	Node *node = create_node(p_call, p_call->arguments.get("root_class", "Node"), false);
 	if (!node) {
 		return;
 	}
@@ -1366,12 +1461,7 @@ void HEMCPTools::_node_add(const Ref<HEMCPCall> &p_call) {
 		return;
 	}
 	Node *root = EditorInterface::get_singleton()->get_edited_scene_root();
-	const String class_name = p_call->arguments.get("class", "");
-	if (class_name.begins_with("res://") && class_name == root->get_scene_file_path()) {
-		p_call->fail("A scene cannot contain itself.");
-		return;
-	}
-	Node *node = create_node(p_call, class_name);
+	Node *node = create_node(p_call, p_call->arguments.get("class", ""));
 	if (!node) {
 		return;
 	}
@@ -1419,13 +1509,7 @@ void HEMCPTools::_node_set(const Ref<HEMCPCall> &p_call) {
 	Node *root = EditorInterface::get_singleton()->get_edited_scene_root();
 	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
 	undo_redo->create_action(vformat("MCP: Change %s", node->get_name()), UndoRedo::MERGE_DISABLE, root);
-	for (const Pair<String, Variant> &change : changes) {
-		const NodePath property = NodePath(change.first).get_as_property_path();
-		undo_redo->add_do_method(node, "set_indexed", property, change.second);
-		undo_redo->add_undo_method(node, "set_indexed", property, node->get_indexed(property.get_subnames()));
-	}
-	undo_redo->add_do_method(node, "notify_property_list_changed");
-	undo_redo->add_undo_method(node, "notify_property_list_changed");
+	HEMCPOps::add_changes(undo_redo, node, changes);
 	undo_redo->commit_action();
 
 	Dictionary result;
@@ -1458,6 +1542,9 @@ void HEMCPTools::_node_remove(const Ref<HEMCPCall> &p_call) {
 		p_call->fail("Nodes of an instantiated scene cannot be removed from here.");
 		return;
 	}
+	if (!_check_owned(p_call, node)) {
+		return;
+	}
 	const String path = String(root->get_path_to(node));
 	Node *parent = node->get_parent();
 	List<Node *> owned;
@@ -1478,6 +1565,23 @@ void HEMCPTools::_node_remove(const Ref<HEMCPCall> &p_call) {
 	p_call->finish(vformat("Removed %s.", path));
 }
 
+// So the paths of the properties and animations that point to the node follow it.
+static void rename_paths(Node *p_node, const String &p_new_path) {
+	HashMap<Node *, NodePath> renames;
+	List<Pair<Node *, String>> pending;
+	pending.push_back({ p_node, p_new_path });
+	while (!pending.is_empty()) {
+		const Pair<Node *, String> item = pending.front()->get();
+		pending.pop_front();
+		renames[item.first] = NodePath(item.second);
+		for (int i = 0; i < item.first->get_child_count(); i++) {
+			Node *child = item.first->get_child(i);
+			pending.push_back({ child, item.second + "/" + String(child->get_name()) });
+		}
+	}
+	SceneTreeDock::get_singleton()->perform_node_renames(nullptr, &renames);
+}
+
 void HEMCPTools::_node_move(const Ref<HEMCPCall> &p_call) {
 	Node *node = _get_node(p_call, "path");
 	if (!node || !_check_editable(p_call, node)) {
@@ -1494,6 +1598,9 @@ void HEMCPTools::_node_move(const Ref<HEMCPCall> &p_call) {
 	}
 	if (node == root || node->get_owner() != root) {
 		p_call->fail("This node cannot be moved.");
+		return;
+	}
+	if (!_check_owned(p_call, node)) {
 		return;
 	}
 	if (new_parent == node || node->is_ancestor_of(new_parent)) {
@@ -1530,6 +1637,7 @@ void HEMCPTools::_node_move(const Ref<HEMCPCall> &p_call) {
 			}
 		}
 		undo_redo->add_undo_method(old_parent, "move_child", node, old_index);
+		rename_paths(node, String(new_parent->get_path()) + "/" + String(node->get_name()));
 	} else {
 		undo_redo->add_do_method(old_parent, "move_child", node, index);
 		undo_redo->add_undo_method(old_parent, "move_child", node, old_index);
@@ -1549,6 +1657,9 @@ void HEMCPTools::_node_rename(const Ref<HEMCPCall> &p_call) {
 		p_call->fail("The argument \"name\" is required.");
 		return;
 	}
+	if (!_check_owned(p_call, node)) {
+		return;
+	}
 	Node *root = EditorInterface::get_singleton()->get_edited_scene_root();
 	if (node != root && node->get_parent()->has_node(NodePath(name)) && node->get_parent()->get_node(NodePath(name)) != node) {
 		p_call->fail(vformat("There is already a node called \"%s\" there.", name));
@@ -1556,6 +1667,7 @@ void HEMCPTools::_node_rename(const Ref<HEMCPCall> &p_call) {
 	}
 	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
 	undo_redo->create_action("MCP: Rename Node", UndoRedo::MERGE_DISABLE, root);
+	rename_paths(node, String(node->get_parent()->get_path()) + "/" + name);
 	undo_redo->add_do_method(node, "set_name", name);
 	undo_redo->add_undo_method(node, "set_name", String(node->get_name()));
 	undo_redo->commit_action();
@@ -1598,8 +1710,16 @@ void HEMCPTools::_signal_connect(const Ref<HEMCPCall> &p_call) {
 	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
 	undo_redo->create_action(disconnect ? "MCP: Disconnect Signal" : "MCP: Connect Signal", UndoRedo::MERGE_DISABLE, EditorInterface::get_singleton()->get_edited_scene_root());
 	if (disconnect) {
+		uint32_t flags = CONNECT_PERSIST;
+		List<Object::Connection> connections;
+		source->get_signal_connection_list(signal, &connections);
+		for (const Object::Connection &connection : connections) {
+			if (connection.callable == callable) {
+				flags = connection.flags;
+			}
+		}
 		undo_redo->add_do_method(source, "disconnect", signal, callable);
-		undo_redo->add_undo_method(source, "connect", signal, callable, int(CONNECT_PERSIST));
+		undo_redo->add_undo_method(source, "connect", signal, callable, flags);
 	} else {
 		undo_redo->add_do_method(source, "connect", signal, callable, int(CONNECT_PERSIST));
 		undo_redo->add_undo_method(source, "disconnect", signal, callable);
@@ -1634,7 +1754,7 @@ void HEMCPTools::_finish_script(const Ref<HEMCPCall> &p_call, const String &p_pa
 		p_call->fail("Only scripts, shaders and text files can be written. Use the scene tools for scenes.");
 		return;
 	}
-	if (ScriptEditor::get_singleton()->get_unsaved_files().has(p_path) || ScriptEditor::get_singleton()->get_unsaved_files().has(p_path + "(*)")) {
+	if (ScriptEditor::get_singleton()->get_unsaved_files().has(p_path)) {
 		p_call->fail(vformat("%s has unsaved changes in the script editor.", p_path));
 		return;
 	}
@@ -1649,6 +1769,10 @@ void HEMCPTools::_finish_script(const Ref<HEMCPCall> &p_call, const String &p_pa
 		if (script.is_valid()) {
 			script->set_source_code(p_content);
 			script->reload(true);
+		} else if (const Ref<Shader> shader = ResourceCache::get_ref(p_path); shader.is_valid()) {
+			shader->reload_from_file();
+		} else if (const Ref<ShaderInclude> include = ResourceCache::get_ref(p_path); include.is_valid()) {
+			include->reload_from_file();
 		}
 	}
 	ScriptEditor::get_singleton()->reload_scripts();
@@ -1712,6 +1836,9 @@ void HEMCPTools::_project_setting_set(const Ref<HEMCPCall> &p_call) {
 	} else if (!settings->has_setting(name) && value.get_type() != Variant::NIL && !name.begins_with("autoload/")) {
 		p_call->fail(vformat("There is no setting \"%s\".", name));
 		return;
+	}
+	if (value.get_type() == Variant::NIL && settings->is_builtin_setting(name)) {
+		value = settings->property_get_revert(name);
 	}
 	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
 	undo_redo->create_action(vformat("MCP: Set %s", name));
@@ -1954,7 +2081,8 @@ Array HEMCPTools::list_tools(Access p_access) const {
 		}
 		String description = tool.description;
 		Dictionary schema = tool.schema;
-		bool only_reads = tool.access == ACCESS_READ_ONLY;
+		// A batch can run any tool that the access allows.
+		bool only_reads = tool.access == ACCESS_READ_ONLY && (name != "batch" || p_access == ACCESS_READ_ONLY);
 		if (!tool.operations.is_empty()) {
 			Array names;
 			description += "\n\nOperations, \"?\" marks what is optional:";

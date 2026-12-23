@@ -173,6 +173,8 @@ void HEMCPOps::register_game(HEMCPTools *p_tools) {
 			wait_reply(t, c);
 		} else if (bool(Dictionary(status).get("suspended", false))) {
 			c->finish(status);
+		} else if (++c->stage > 30) {
+			c->fail("The game is not suspended. Use game.suspend first.");
 		} else {
 			ask_game(t, c, "status", Dictionary()); // The frame is still running.
 		} });

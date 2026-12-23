@@ -148,7 +148,9 @@ private:
 	void _session_stopped();
 
 	Node *_get_node(const Ref<HEMCPCall> &p_call, const String &p_argument, bool p_required = true) const;
+	static String _get_path_error(const String &p_path, bool p_write);
 	bool _check_path(const Ref<HEMCPCall> &p_call, const String &p_path, bool p_write) const;
+	bool _check_owned(const Ref<HEMCPCall> &p_call, Node *p_node) const;
 	bool _check_editable(const Ref<HEMCPCall> &p_call, Node *p_node) const;
 	bool _convert_value(const PropertyInfo &p_info, const Variant &p_value, Variant &r_value, String &r_error) const;
 	bool _convert_property(Object *p_object, const String &p_property, const Variant &p_value, Variant &r_value, String &r_error) const;
@@ -202,7 +204,9 @@ private:
 public:
 	static HEMCPTools *get_singleton() { return singleton; }
 
-	static Variant to_json(const Variant &p_value, const Node *p_root = nullptr);
+	static Variant to_json(const Variant &p_value, const Node *p_root = nullptr, int p_depth = 0);
+	// Like JSON::stringify, but control characters are escaped as strict parsers need.
+	static String stringify(const Variant &p_value, const String &p_indent = String());
 	static void push_editor_log(const String &p_text, int p_type);
 
 	void setup();

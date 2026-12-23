@@ -401,7 +401,19 @@ struct GraphEditor {
 			call->fail(vformat("Port %d of node %d can't be connected to port %d of node %d. It may be connected already, have another type or make a loop.", from_port, from, to_port, to));
 			return false;
 		}
-		return shader->connect_nodes(stage, from, from_port, to, to_port) == OK;
+		// An input only takes one connection.
+		List<ShaderGraph::Connection> connections;
+		shader->get_node_connections(stage, &connections);
+		for (const ShaderGraph::Connection &connection : connections) {
+			if (connection.to_node == to && connection.to_port == to_port) {
+				shader->disconnect_nodes(stage, connection.from_node, connection.from_port, to, to_port);
+			}
+		}
+		if (shader->connect_nodes(stage, from, from_port, to, to_port) != OK) {
+			call->fail("The nodes could not be connected.");
+			return false;
+		}
+		return true;
 	}
 
 	bool apply(const Dictionary &p_edit) {
@@ -461,12 +473,32 @@ struct GraphEditor {
 			return true;
 		}
 		const String class_name = get_node_class(p_edit.get("class", String()));
-		if (!ClassDB::is_parent_class(class_name, "VisualShaderNode") || !ClassDB::can_instantiate(class_name)) {
+		if (class_name == "VisualShaderNodeOutput" || !ClassDB::is_parent_class(class_name, "VisualShaderNode") || !ClassDB::can_instantiate(class_name)) {
 			call->fail("That node class doesn't exist.");
+			return false;
+		}
+		const Ref<VisualShaderNode> replacement = Ref<VisualShaderNode>(Object::cast_to<VisualShaderNode>(ClassDB::instantiate(class_name)));
+		if (!replacement->is_available(shader->get_mode(), stage)) {
+			call->fail(vformat("%s can't be used in that stage.", class_name));
 			return false;
 		}
 		shader->replace_node(stage, id, class_name);
 		return set_values(shader->get_node(stage, id), p_edit);
+	}
+
+	// VisualShader::reset_state() clears nothing, so the nodes that are gone would stay.
+	static void clear(const Ref<VisualShader> &p_shader) {
+		for (int i = 0; i < VisualShader::TYPE_MAX; i++) {
+			const VisualShader::Type stage = VisualShader::Type(i);
+			for (const int id : p_shader->get_node_list(stage)) {
+				if (id != VisualShader::NODE_ID_OUTPUT) {
+					p_shader->remove_node(stage, id);
+				}
+			}
+		}
+		while (p_shader->get_varyings_count() > 0) {
+			p_shader->remove_varying(p_shader->get_varying_by_index(0)->name);
+		}
 	}
 
 	void save(const String &p_path, bool p_overwrite) {
@@ -476,25 +508,19 @@ struct GraphEditor {
 			return;
 		}
 		const Ref<VisualShader> cached = ResourceCache::get_ref(p_path);
+		Ref<VisualShader> backup;
 		if (cached.is_valid() && p_overwrite) {
-			// VisualShader::reset_state() clears nothing, so the nodes that are gone would stay.
-			for (int i = 0; i < VisualShader::TYPE_MAX; i++) {
-				const VisualShader::Type stage = VisualShader::Type(i);
-				for (const int id : cached->get_node_list(stage)) {
-					if (id != VisualShader::NODE_ID_OUTPUT) {
-						cached->remove_node(stage, id);
-					}
-				}
-			}
-			while (cached->get_varyings_count() > 0) {
-				cached->remove_varying(cached->get_varying_by_index(0)->name);
-			}
+			backup = cached->duplicate(true);
+			clear(cached);
 		}
 		if (HEMCPOps::store_resource(tools, call, shader, p_path, p_overwrite)) {
 			Dictionary result;
 			result["saved"] = p_path;
 			result["ids"] = added;
 			call->finish(result);
+		} else if (backup.is_valid()) {
+			clear(cached);
+			cached->copy_from(backup);
 		}
 	}
 };
@@ -553,6 +579,11 @@ void HEMCPOps::register_materials(HEMCPTools *p_tools) {
 			return;
 		}
 		if (material.is_valid()) {
+			const String save_path = get_string(c, "save_path");
+			if (c->arguments.has("file") && !save_path.is_empty() && save_path != material->get_path()) {
+				// Saving it elsewhere would change the path of the one in use.
+				material = material->duplicate();
+			}
 			c->arguments["property"] = property;
 			deliver_resource(t, c, material);
 			return;
@@ -616,7 +647,7 @@ void HEMCPOps::register_materials(HEMCPTools *p_tools) {
 				return;
 			}
 			for (const Pair<String, Variant> &item : changes) {
-				material->set(item.first, item.second);
+				material->set_indexed(NodePath(item.first).get_as_property_path().get_subnames(), item.second);
 			}
 			if (!store_resource(t, c, material, material->get_path(), true)) {
 				return;

@@ -203,6 +203,14 @@ static Ref<Theme> load_theme(HEMCPTools *p_tools, HEMCPOps::Call p_call) {
 	return HEMCPOps::load_resource(p_tools, p_call, HEMCPOps::get_string(p_call, "file"), "Theme");
 }
 
+static bool check_theme_item(HEMCPOps::Call p_call) {
+	if (Theme::is_valid_type_name(HEMCPOps::get_string(p_call, "type")) && Theme::is_valid_item_name(HEMCPOps::get_string(p_call, "name"))) {
+		return true;
+	}
+	p_call->fail("\"type\" or \"name\" is not valid.");
+	return false;
+}
+
 static void store_theme(HEMCPTools *p_tools, HEMCPOps::Call p_call, const Ref<Theme> &p_theme) {
 	if (HEMCPOps::store_resource(p_tools, p_call, p_theme, p_theme->get_path(), true)) {
 		p_call->finish("Theme saved.");
@@ -387,7 +395,7 @@ void HEMCPOps::register_assets(HEMCPTools *p_tools) {
 		noise_values["seed"] = c->arguments.get("seed", 0);
 		if (c->arguments.has("octaves")) {
 			noise_values["fractal_type"] = int(c->arguments["octaves"]) > 0 ? 1 : 0;
-			noise_values["fractal_octaves"] = MAX(1, int(c->arguments["octaves"]));
+			noise_values["fractal_octaves"] = CLAMP(int(c->arguments["octaves"]), 1, 10);
 		}
 		const Ref<Resource> noise = create_resource(t, c, "FastNoiseLite", noise_values);
 		Dictionary values;
@@ -473,10 +481,18 @@ void HEMCPOps::register_assets(HEMCPTools *p_tools) {
 				}
 				const int columns = MAX(1, int(animation.get("columns", 1)));
 				const int rows = MAX(1, int(animation.get("rows", 1)));
+				if (columns > sheet->get_width() || rows > sheet->get_height()) {
+					c->fail(vformat("The sheet of \"%s\" has fewer pixels than columns or rows.", name));
+					return;
+				}
 				const int from = animation.get("from", 0);
 				const int count = animation.get("count", columns * rows - from);
-				if (from < 0 || count < 1 || from + count > columns * rows) {
+				if (from < 0 || count < 1 || count > columns * rows - from) {
 					c->fail(vformat("\"%s\" uses frames outside its sheet.", name));
+					return;
+				}
+				if (count > 4096) {
+					c->fail(vformat("\"%s\" has too many frames, the limit is 4096.", name));
 					return;
 				}
 				const Vector2 size = sheet->get_size() / Vector2(columns, rows);
@@ -755,13 +771,22 @@ void HEMCPOps::register_assets(HEMCPTools *p_tools) {
 			if (mesh && (mesh == get_root() || used.has(mesh) || mesh->get_parent()->has_node(String(mesh->get_name()) + "Collider"))) {
 				c->fail(vformat("\"%s\" is the root, is repeated or already has a collider.", path));
 			}
+			if (mesh && wrap && !c->failed) {
+				if (mesh->get_owner() != get_root()) {
+					c->fail(vformat("\"%s\" belongs to an instantiated scene and can't be moved under a body.", path));
+				} else {
+					t->_check_owned(c, mesh);
+				}
+			}
+			AABB bounds;
+			if (mesh && !c->failed && !get_bounds(mesh, bounds)) {
+				c->fail(vformat("\"%s\" has no mesh.", path));
+			}
 			if (c->failed) {
 				discard();
 				return;
 			}
 			used.insert(mesh);
-			AABB bounds;
-			get_bounds(mesh, bounds);
 			const Transform3D transform = mesh->get_transform();
 			const Ref<Resource> resource = make_shape_3d(c, shape, mesh, bounds, transform.basis.get_scale());
 			if (resource.is_null()) {
@@ -794,10 +819,21 @@ void HEMCPOps::register_assets(HEMCPTools *p_tools) {
 				undo_redo->add_undo_method(item.mesh, "set_owner", get_root());
 			}
 			add_node(undo_redo, parent, item.body);
-			undo_redo->add_do_method(parent, "move_child", item.body, item.mesh->get_index());
+			undo_redo->add_do_method(parent, "move_child", item.body, item.mesh->get_index(false));
 			if (wrap) {
 				undo_redo->add_do_method(item.mesh, "reparent", item.body, true);
 				undo_redo->add_do_method(item.mesh, "set_owner", get_root());
+			}
+		}
+		if (wrap) {
+			// In order, since each one moves the ones after it.
+			struct IndexCompare {
+				bool operator()(const Item &p_a, const Item &p_b) const { return p_a.mesh->get_index(false) < p_b.mesh->get_index(false); }
+			};
+			Vector<Item> sorted = items;
+			sorted.sort_custom<IndexCompare>();
+			for (const Item &item : sorted) {
+				undo_redo->add_undo_method(item.mesh->get_parent(), "move_child", item.mesh, item.mesh->get_index(false));
 			}
 		}
 		undo_redo->commit_action();
@@ -822,8 +858,7 @@ void HEMCPOps::register_assets(HEMCPTools *p_tools) {
 		}
 		const String type = get_string(c, "type");
 		const String name = get_string(c, "name");
-		if (!Theme::is_valid_type_name(type) || !Theme::is_valid_item_name(name)) {
-			c->fail("\"type\" or \"name\" is not valid.");
+		if (!check_theme_item(c)) {
 			return;
 		}
 		const Theme::DataType data = Theme::DataType(kind);
@@ -856,7 +891,7 @@ void HEMCPOps::register_assets(HEMCPTools *p_tools) {
 		const Ref<Theme> theme = load_theme(t, c);
 		Ref<StyleBoxFlat> box;
 		box.instantiate();
-		if (theme.is_null() || !set_flat_box(t, c, box, c->arguments["properties"])) {
+		if (theme.is_null() || !check_theme_item(c) || !set_flat_box(t, c, box, c->arguments["properties"])) {
 			return;
 		}
 		theme->set_stylebox(get_string(c, "name"), get_string(c, "type"), box);
@@ -866,7 +901,7 @@ void HEMCPOps::register_assets(HEMCPTools *p_tools) {
 		const Ref<Texture2D> texture = theme.is_valid() ? load_resource(t, c, get_string(c, "texture"), "Texture2D") : Ref<Resource>();
 		int horizontal = 0;
 		int vertical = 0;
-		if (texture.is_null() || !get_choice(c, "stretch_horizontal", { "stretch", "tile", "tile_fit" }, horizontal, 0) || !get_choice(c, "stretch_vertical", { "stretch", "tile", "tile_fit" }, vertical, 0)) {
+		if (texture.is_null() || !check_theme_item(c) || !get_choice(c, "stretch_horizontal", { "stretch", "tile", "tile_fit" }, horizontal, 0) || !get_choice(c, "stretch_vertical", { "stretch", "tile", "tile_fit" }, vertical, 0)) {
 			return;
 		}
 		Dictionary values;

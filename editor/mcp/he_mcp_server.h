@@ -55,6 +55,8 @@ class HEMCPServer : public Node {
 	int port = 0;
 	int calls_made = 0;
 	String error;
+	bool polling = false;
+	bool update_pending = false;
 
 	void _settings_changed();
 	void _poll();

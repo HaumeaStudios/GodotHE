@@ -38,6 +38,7 @@
 #include "core/os/os.h"
 #include "editor/editor_node.h"
 #include "editor/settings/editor_settings.h"
+#include "main/main.h"
 
 static constexpr int MAX_CLIENTS = 32;
 static constexpr int MAX_HEADER = 16 * 1024;
@@ -97,6 +98,10 @@ String HEMCPServer::get_url() const {
 }
 
 void HEMCPServer::update_state() {
+	if (polling) {
+		update_pending = true;
+		return;
+	}
 	const bool enabled = EDITOR_GET("network/he_mcp/enabled");
 	const int wanted = EDITOR_GET("network/he_mcp/port");
 	if (is_listening() && (!enabled || port < wanted || port >= wanted + PORT_ATTEMPTS)) {
@@ -128,6 +133,11 @@ void HEMCPServer::_settings_changed() {
 }
 
 void HEMCPServer::_poll() {
+	// Tools that show a progress window process frames of the editor before they return.
+	if (polling) {
+		return;
+	}
+	polling = true;
 	while (server->is_connection_available()) {
 		Ref<StreamPeerTCP> peer = server->take_connection();
 		if (peer.is_null() || clients.size() >= MAX_CLIENTS) {
@@ -145,6 +155,11 @@ void HEMCPServer::_poll() {
 			clients.erase(E);
 		}
 		E = next;
+	}
+	polling = false;
+	if (update_pending) {
+		update_pending = false;
+		update_state();
 	}
 }
 
@@ -419,7 +434,7 @@ void HEMCPServer::_respond(Client &r_client, int p_status, const Variant &p_body
 			reason = "Request Header Fields Too Large";
 			break;
 	}
-	const CharString body = p_body.get_type() == Variant::NIL ? CharString() : JSON::stringify(p_body, "", false, true).utf8();
+	const CharString body = p_body.get_type() == Variant::NIL ? CharString() : HEMCPTools::stringify(p_body).utf8();
 	const CharString head = vformat("HTTP/1.1 %d %s\r\n%sContent-Type: application/json\r\nContent-Length: %d\r\nCache-Control: no-store\r\nConnection: %s\r\n\r\n", p_status, reason, p_headers, body.length(), r_client.close_when_written ? "close" : "keep-alive").utf8();
 	const int offset = r_client.output.size();
 	r_client.output.resize(offset + head.length() + body.length());
@@ -432,18 +447,9 @@ void HEMCPServer::_respond(Client &r_client, int p_status, const Variant &p_body
 void HEMCPServer::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_READY: {
-			// Skip the server for one-shot command-line tools, which run and quit. A headless
-			// editor session that stays open (for example driven by an assistant) still gets it.
-			static const char *one_shot_flags[] = { "--export-release", "--export-debug", "--export-pack", "--import",
-				"--script", "--doctool", "--gdscript-docs", "--build-solutions", "--validate-extension-api",
-				"--dump-extension-api", "--dump-gdextension-interface", "--convert-3to4", "--validate-conversion-3to4",
-				"--he-compile-gdscript", "--he-test", nullptr };
-			for (const List<String>::Element *E = OS::get_singleton()->get_cmdline_args().front(); E; E = E->next()) {
-				for (int i = 0; one_shot_flags[i]; i++) {
-					if (E->get() == one_shot_flags[i]) {
-						return;
-					}
-				}
+			// Command-line tools run and quit. A headless editor that stays open still gets the server.
+			if (Main::is_cmdline_tool()) {
+				return;
 			}
 			tools->setup();
 			EditorSettings::get_singleton()->connect("settings_changed", callable_mp(this, &HEMCPServer::_settings_changed));

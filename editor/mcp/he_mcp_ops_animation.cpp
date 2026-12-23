@@ -292,8 +292,8 @@ static void store_clip(HEMCPOps::Call p_call, AnimationMixer *p_mixer, const Ref
 	const String clip = HEMCPOps::get_string(p_call, "clip");
 	const String library_name = clip.contains_char('/') ? clip.get_slicec('/', 0) : String();
 	const String name = clip.contains_char('/') ? clip.get_slicec('/', 1) : clip;
-	if (!AnimationLibrary::is_valid_animation_name(name)) {
-		p_call->fail(vformat("\"%s\" is not a valid name for a clip.", name));
+	if (clip.get_slice_count("/") > 2 || !AnimationLibrary::is_valid_library_name(library_name) || !AnimationLibrary::is_valid_animation_name(name)) {
+		p_call->fail(vformat("\"%s\" is not a valid name for a clip.", clip));
 		return;
 	}
 	Ref<AnimationLibrary> library;
@@ -476,6 +476,16 @@ static Dictionary describe_graph(const Ref<AnimationNode> &p_node, int p_depth) 
 	return result;
 }
 
+// The setter of the engine has no limits, and hangs or crashes with a bad count.
+static bool check_input_count(HEMCPOps::Call p_call, const Dictionary &p_properties) {
+	const Variant count = p_properties.get("input_count", 0);
+	if (!count.is_num() || double(count) < 0 || double(count) > 32) {
+		p_call->fail("\"input_count\" goes from 0 to 32.");
+		return false;
+	}
+	return true;
+}
+
 static Ref<AnimationNode> make_graph_node(HEMCPTools *p_tools, HEMCPOps::Call p_call) {
 	String type = HEMCPOps::get_string(p_call, "class", "Animation");
 	if (!type.begins_with("AnimationNode") && !type.begins_with("AnimationRootNode")) {
@@ -484,6 +494,9 @@ static Ref<AnimationNode> make_graph_node(HEMCPTools *p_tools, HEMCPOps::Call p_
 	Dictionary properties = Dictionary(p_call->arguments.get("properties", Dictionary())).duplicate();
 	if (p_call->arguments.has("clip")) {
 		properties["animation"] = p_call->arguments["clip"];
+	}
+	if (!check_input_count(p_call, properties)) {
+		return Ref<AnimationNode>();
 	}
 	const Ref<Resource> node = HEMCPOps::create_resource(p_tools, p_call, type, Dictionary(), "AnimationNode");
 	if (node.is_null()) {
@@ -759,9 +772,9 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		if (animation.is_null()) {
 			return;
 		}
-		const Ref<AnimationLibrary> library = mixer->get_animation_library(mixer->find_animation_library(animation));
-		const String full_name = mixer->find_animation(animation);
-		const StringName name = full_name.get_slicec('/', full_name.get_slice_count("/") - 1);
+		const String clip = get_string(c, "clip");
+		const Ref<AnimationLibrary> library = mixer->get_animation_library(clip.contains_char('/') ? clip.get_slicec('/', 0) : String());
+		const StringName name = clip.contains_char('/') ? clip.get_slicec('/', 1) : clip;
 		if (!is_changeable(c, library)) {
 			return;
 		}
@@ -769,7 +782,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		undo_redo->add_do_method(library.ptr(), "remove_animation", name);
 		undo_redo->add_undo_method(library.ptr(), "add_animation", name, animation);
 		AnimationPlayer *player = Object::cast_to<AnimationPlayer>(mixer);
-		if (player && String(player->get_autoplay()) == get_string(c, "clip")) {
+		if (player && String(player->get_autoplay()) == clip) {
 			undo_redo->add_do_property(player, "autoplay", String());
 			undo_redo->add_undo_property(player, "autoplay", player->get_autoplay());
 		}
@@ -1085,7 +1098,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 			c->fail(vformat("There is no \"%s\".", path));
 			return;
 		}
-		if (is_changeable(c, node) && change(t, c, node.ptr(), c->arguments["properties"], "Change Animation Node")) {
+		if (is_changeable(c, node) && check_input_count(c, c->arguments["properties"]) && change(t, c, node.ptr(), c->arguments["properties"], "Change Animation Node")) {
 			c->finish(describe_graph(node, 1));
 		} });
 	t->_add_operation("animation_tree", "connect", EDIT, "path:string! graph:string from:string! to:string! input:integer", "Connects a node to an input of another one in a blend tree. The last node is \"output\".", HE_MCP_OP {
@@ -1482,6 +1495,16 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 			c->fail("The node is not playing interactive music. Start it with play.");
 			return;
 		}
-		playback->call("switch_to_clip_by_name", get_string(c, "clip"));
+		const String clip = get_string(c, "clip");
+		const Ref<Resource> music = player->get("stream");
+		bool found = false;
+		for (int i = 0; music.is_valid() && i < int(music->call("get_clip_count")); i++) {
+			found = found || String(music->call("get_clip_name", i)) == clip;
+		}
+		if (clip.is_empty() || !found) {
+			c->fail(vformat("The music has no clip \"%s\".", clip));
+			return;
+		}
+		playback->call("switch_to_clip_by_name", clip);
 		c->finish("Changing the clip."); });
 }

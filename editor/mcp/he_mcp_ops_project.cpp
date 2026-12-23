@@ -31,6 +31,7 @@
 #include "he_mcp_ops.h"
 
 #include "core/config/project_settings.h"
+#include "core/core_constants.h"
 #include "core/input/input_event.h"
 #include "core/input/input_map.h"
 #include "core/io/config_file.h"
@@ -53,6 +54,7 @@
 #include "editor/file_system/editor_paths.h"
 #include "editor/plugins/editor_plugin.h"
 #include "editor/scene/3d/node_3d_editor_plugin.h"
+#include "editor/script/script_editor_plugin.h"
 #include "editor/settings/editor_autoload_settings.h"
 #include "editor/settings/project_settings_editor.h"
 #include "main/performance.h"
@@ -66,6 +68,9 @@ static void change_setting(const String &p_action, const String &p_name, const V
 	undo_redo->create_action("MCP: " + p_action);
 	undo_redo->add_do_property(settings, p_name, p_value);
 	undo_redo->add_undo_property(settings, p_name, settings->has_setting(p_name) ? settings->get_setting(p_name) : Variant());
+	if (settings->has_setting(p_name)) {
+		undo_redo->add_undo_method(settings, "set_order", p_name, settings->get_order(p_name));
+	}
 	undo_redo->add_do_method(settings, "save");
 	undo_redo->add_undo_method(settings, "save");
 	if (p_name.begins_with("autoload/")) {
@@ -75,6 +80,24 @@ static void change_setting(const String &p_action, const String &p_name, const V
 		undo_redo->add_undo_method(autoloads, "emit_signal", "autoload_changed");
 	}
 	undo_redo->commit_action();
+}
+
+// The names that scripts could not use.
+static bool is_reserved_name(const String &p_name) {
+	if (ClassDB::class_exists(p_name) || ScriptServer::is_global_class(p_name) || Variant::get_type_by_name(p_name) < Variant::VARIANT_MAX) {
+		return true;
+	}
+	for (int i = 0; i < CoreConstants::get_global_constant_count(); i++) {
+		if (p_name == CoreConstants::get_global_constant_name(i)) {
+			return true;
+		}
+	}
+	for (int i = 0; i < ScriptServer::get_language_count(); i++) {
+		if (ScriptServer::get_language(i)->get_reserved_words().has(p_name)) {
+			return true;
+		}
+	}
+	return false;
 }
 
 static bool find_action(HEMCPOps::Call p_call, const String &p_name, Dictionary &r_action) {
@@ -144,7 +167,23 @@ static Vector<String> find_owners(const HashMap<String, String> &p_paths) {
 	return owners;
 }
 
+// Some systems also find a file when the case is different, but nothing here would match it.
+static bool is_exact_path(const String &p_path) {
+	String dir = "res://";
+	for (const String &part : p_path.trim_prefix(dir).split("/")) {
+		if (!DirAccess::get_files_at(dir).has(part) && !DirAccess::get_directories_at(dir).has(part)) {
+			return false;
+		}
+		dir = dir.path_join(part);
+	}
+	return true;
+}
+
 static bool collect_moved(HEMCPOps::Call p_call, const String &p_path, const String &p_new_path, HashMap<String, String> &r_paths) {
+	if (!is_exact_path(p_path)) {
+		p_call->fail(vformat("\"%s\" doesn't exist. Upper and lower case matter, and hidden files can't be used.", p_path));
+		return false;
+	}
 	if (FileAccess::exists(p_path)) {
 		r_paths[p_path] = p_new_path;
 	} else if (DirAccess::dir_exists_absolute(p_path)) {
@@ -207,6 +246,29 @@ static void finish_tests(HEMCPOps::Call p_call, bool p_all) {
 	p_call->finish(summary);
 }
 
+// Also stops the test that runs on its own in another process, if there is one.
+static void stop_tests(ProcessID p_process) {
+	OS::get_singleton()->kill(p_process);
+	const Ref<FileAccess> file = FileAccess::open(get_tests_report(), FileAccess::READ);
+	ProcessID child = 0;
+	while (file.is_valid() && !file->eof_reached()) {
+		const String line = file->get_line();
+		if (line.is_empty()) {
+			continue;
+		}
+		const Dictionary event = JSON::parse_string(line);
+		const String kind = event.get("event", String());
+		if (kind == "child") {
+			child = int64_t(event["pid"]);
+		} else if (kind == "result") {
+			child = 0;
+		}
+	}
+	if (child != 0) {
+		OS::get_singleton()->kill(child);
+	}
+}
+
 static bool get_addon_tools(Array &r_tools, const String &p_name, EditorPlugin *&r_plugin) {
 	EditorData &data = EditorNode::get_editor_data();
 	for (int i = 0; i < data.get_editor_plugin_count(); i++) {
@@ -254,8 +316,12 @@ void HEMCPOps::register_project(HEMCPTools *p_tools) {
 		if (!check_path(t, c, path)) {
 			return;
 		}
-		if (!name.is_valid_ascii_identifier() || ClassDB::class_exists(name) || ScriptServer::is_global_class(name)) {
-			c->fail(vformat("\"%s\" is not a valid name, or a class already uses it.", name));
+		if (!name.is_valid_ascii_identifier() || is_reserved_name(name)) {
+			c->fail(vformat("\"%s\" is not a valid name, or it is already used by the engine or by a class.", name));
+			return;
+		}
+		if (ProjectSettings::get_singleton()->has_setting("autoload/" + name)) {
+			c->fail(vformat("There is already an autoload \"%s\". Remove it first with autoload_remove.", name));
 			return;
 		}
 		const String type = ResourceLoader::get_resource_type(path);
@@ -312,6 +378,10 @@ void HEMCPOps::register_project(HEMCPTools *p_tools) {
 			c->fail("There is no action with that name.");
 			return;
 		}
+		if (ProjectSettings::get_singleton()->get_input_presets().find(setting)) {
+			c->fail("Godot adds that action, so it can't be removed.");
+			return;
+		}
 		change_setting("Remove Action", setting, Variant());
 		c->finish("Removed."); });
 	t->_add_operation("project", "action_bind", EDIT, "name:string! key:string mouse_button:integer joy_button:integer joy_axis:integer axis_value:number ctrl:boolean shift:boolean alt:boolean meta:boolean unbind:boolean", "Adds an event to an action, creating the action if needed, or takes it away with \"unbind\". Give one of: key such as Space or A, by its physical position, mouse_button (1 left, 2 right, 3 middle), joy_button, or joy_axis with axis_value -1 or 1.", HE_MCP_OP {
@@ -319,6 +389,18 @@ void HEMCPOps::register_project(HEMCPTools *p_tools) {
 		Dictionary action;
 		if (!find_action(c, name, action)) {
 			return;
+		}
+		struct Limits {
+			const char *name;
+			int first;
+			int last;
+		};
+		for (const Limits &range : { Limits{ "mouse_button", int(MouseButton::LEFT), int(MouseButton::MB_XBUTTON2) }, Limits{ "joy_button", 0, int(JoyButton::MAX) - 1 }, Limits{ "joy_axis", 0, int(JoyAxis::MAX) - 1 } }) {
+			const double value = c->arguments.get(range.name, range.first);
+			if (value < range.first || value > range.last) {
+				c->fail(vformat("\"%s\" goes from %d to %d.", range.name, range.first, range.last));
+				return;
+			}
 		}
 		Ref<InputEvent> event;
 		if (c->arguments.has("key")) {
@@ -418,12 +500,12 @@ void HEMCPOps::register_project(HEMCPTools *p_tools) {
 		paths[get_string(c, "path")] = String();
 		c->finish(find_owners(paths)); });
 	t->_add_operation("file", "move", EDIT, "path:string! new_path:string!", "Moves or renames a file or folder and updates the scenes, resources and settings that use it. Reports the scripts that mention the old path, which are not changed. Can't be undone.", HE_MCP_OP {
-		const String path = get_string(c, "path").trim_suffix("/");
-		const String new_path = get_string(c, "new_path").trim_suffix("/");
+		const String path = get_string(c, "path").rstrip("/");
+		const String new_path = get_string(c, "new_path").rstrip("/");
 		if (!check_path(t, c, path, true) || !check_path(t, c, new_path, true)) {
 			return;
 		}
-		if (path == "res:" || path == "res://" || new_path == path || (new_path + "/").begins_with(path + "/")) {
+		if (path.simplify_path() == "res://" || new_path == path || (new_path + "/").begins_with(path + "/")) {
 			c->fail("It can't be moved there.");
 			return;
 		}
@@ -481,10 +563,12 @@ void HEMCPOps::register_project(HEMCPTools *p_tools) {
 			if (dependencies.is_empty()) {
 				continue;
 			}
-			if (ResourceLoader::rename_dependencies(file, paths) == OK) {
-				updated.push_back(file);
-			} else {
+			// Formats that can't do it, such as scripts, don't give an error.
+			const String before = FileAccess::get_md5(file);
+			if (ResourceLoader::rename_dependencies(file, paths) != OK) {
 				failed.push_back(file);
+			} else if (FileAccess::get_md5(file) != before) {
+				updated.push_back(file);
 			}
 		}
 		// Settings hold paths too.
@@ -499,6 +583,19 @@ void HEMCPOps::register_project(HEMCPTools *p_tools) {
 				const String plain = text.trim_prefix("*");
 				if (paths.has(plain)) {
 					settings->set_setting(info.name, (text.begins_with("*") ? "*" : "") + paths[plain]);
+					changed_settings.push_back(info.name);
+				}
+			} else if (value.get_type() == Variant::PACKED_STRING_ARRAY) {
+				PackedStringArray list = value;
+				bool changed = false;
+				for (String &item : list) {
+					if (paths.has(item)) {
+						item = paths[item];
+						changed = true;
+					}
+				}
+				if (changed) {
+					settings->set_setting(info.name, list);
 					changed_settings.push_back(info.name);
 				}
 			}
@@ -538,11 +635,11 @@ void HEMCPOps::register_project(HEMCPTools *p_tools) {
 		}
 		c->finish(result); });
 	t->_add_operation("file", "remove", EDIT, "path:string! force:boolean", "Moves a file or folder to the trash of the system. When something uses it, it needs \"force\".", HE_MCP_OP {
-		const String path = get_string(c, "path").trim_suffix("/");
+		const String path = get_string(c, "path").rstrip("/");
 		if (!check_path(t, c, path, true)) {
 			return;
 		}
-		if (path == "res:" || path == "res://") {
+		if (path.simplify_path() == "res://") {
 			c->fail("The project folder can't be removed.");
 			return;
 		}
@@ -707,10 +804,17 @@ void HEMCPOps::register_project(HEMCPTools *p_tools) {
 		t->logs.clear();
 		EditorNode::get_log()->clear();
 		c->finish(vformat("%d entries cleared.", count)); });
-	t->_add_operation("editor", "quit", EDIT, "discard:boolean", "Closes the editor. With unsaved scenes it needs \"discard\".", HE_MCP_OP {
-		if (!EditorInterface::get_singleton()->get_unsaved_scenes().is_empty() && !bool(c->arguments.get("discard", false))) {
-			c->fail("There are unsaved scenes. Save them or use \"discard\".");
-			return;
+	t->_add_operation("editor", "quit", EDIT, "discard:boolean", "Closes the editor. With unsaved scenes or scripts it needs \"discard\".", HE_MCP_OP {
+		if (!bool(c->arguments.get("discard", false))) {
+			if (!EditorInterface::get_singleton()->get_unsaved_scenes().is_empty()) {
+				c->fail("There are unsaved scenes. Save them or use \"discard\".");
+				return;
+			}
+			const PackedStringArray scripts = ScriptEditor::get_singleton()->get_unsaved_files();
+			if (!scripts.is_empty()) {
+				c->fail(vformat("There are unsaved scripts: %s. Save them or use \"discard\".", String(", ").join(scripts)));
+				return;
+			}
 		}
 		c->finish("Closing the editor.");
 		// After the answer is sent.
@@ -744,7 +848,7 @@ void HEMCPOps::register_project(HEMCPTools *p_tools) {
 		c->wait(uint64_t(MAX(1, int(c->arguments.get("timeout", 300)))) * 1000); }, HE_MCP_OP {
 		if (OS::get_singleton()->is_process_running(c->token)) {
 			if (OS::get_singleton()->get_ticks_msec() > c->deadline) {
-				OS::get_singleton()->kill(c->token);
+				stop_tests(c->token);
 				c->fail("The tests did not finish in time and were stopped.");
 			}
 			return;
