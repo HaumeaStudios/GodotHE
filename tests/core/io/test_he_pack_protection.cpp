@@ -32,8 +32,10 @@
 
 TEST_FORCE_LINK(test_he_pack_protection)
 
+#include "core/crypto/crypto_core.h"
 #include "core/io/file_access.h"
 #include "core/io/file_access_encrypted.h"
+#include "core/io/he_crypto.h"
 #include "core/io/he_pack_protection.h"
 #include "core/os/os.h"
 #include "tests/test_utils.h"
@@ -85,6 +87,56 @@ TEST_CASE("[HEPackProtection] HMAC-SHA256 matches RFC 4231") {
 	uint8_t tag[HEPackProtection::TAG_SIZE];
 	HEPackProtection::hmac_sha256(key, { (const uint8_t *)"Hi ", (const uint8_t *)"There" }, { 3, 5 }, tag);
 	CHECK(String::hex_encode_buffer(tag, sizeof(tag)) == "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7");
+}
+
+TEST_CASE("[HEPackProtection] The instructions of the processor give the same results") {
+	Vector<uint8_t> source;
+	source.resize(1 << 20);
+	uint32_t value = 1;
+	uint8_t *source_ptr = source.ptrw();
+	for (int i = 0; i < source.size(); i++) {
+		value = value * 1103515245 + 12345;
+		source_ptr[i] = value >> 16;
+	}
+	const uint8_t *key = source.ptr() + 100;
+	const uint8_t *iv = source.ptr() + 200;
+	const uint64_t sizes[] = { 0, 16, 48, 112, 128, 144, 272, 4096, uint64_t(source.size()) };
+
+	if (HECrypto::has_aes()) {
+		for (const uint64_t size : sizes) {
+			Vector<uint8_t> expected = source;
+			REQUIRE(CryptoCore::decrypt_cfb(source.ptr(), expected.ptrw(), size, key, 32, iv) == OK);
+			Vector<uint8_t> result = source;
+			HECrypto::decrypt_cfb_aes256(key, iv, result.ptr(), result.ptrw(), size);
+			CHECK(result == expected);
+		}
+	} else {
+		MESSAGE("No AES instructions, skipping.");
+	}
+
+	if (HECrypto::has_sha256()) {
+		LocalVector<uint64_t> lengths;
+		for (uint64_t i = 0; i < 200; i++) {
+			lengths.push_back(i);
+		}
+		lengths.push_back(source.size() - 1);
+		bool same = true;
+		for (const uint64_t length : lengths) {
+			uint8_t expected[32];
+			REQUIRE(CryptoCore::sha256(source.ptr(), length, expected) == OK);
+			for (const uint64_t first : { uint64_t(0), length / 3, length }) {
+				uint8_t result[32];
+				HECrypto::SHA256 context;
+				context.update(source.ptr(), first);
+				context.update(source.ptr() + first, length - first);
+				context.finish(result);
+				same = same && memcmp(result, expected, 32) == 0;
+			}
+		}
+		CHECK(same);
+	} else {
+		MESSAGE("No SHA-256 instructions, skipping.");
+	}
 }
 
 TEST_CASE("[HEPackProtection] Authenticated files round trip") {

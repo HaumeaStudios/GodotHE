@@ -31,6 +31,7 @@
 #include "file_access_encrypted.h"
 
 #include "core/crypto/crypto_core.h"
+#include "core/io/he_crypto.h"
 #include "core/io/he_pack_protection.h"
 #include "core/io/marshalls.h"
 #include "core/variant/variant.h"
@@ -117,7 +118,11 @@ Error FileAccessEncrypted::open_and_parse(Ref<FileAccess> p_base, const Vector<u
 			}
 			// Every file has its own key: finding one in memory does not open the rest.
 			Vector<uint8_t> encryption_key = HEPackProtection::derive_key(key, "he-pack-encryption", auth_context);
-			CryptoCore::decrypt_cfb(data.ptrw(), data.ptrw(), ds, encryption_key.ptrw(), encryption_key.size(), iv.ptrw());
+			if (HECrypto::has_aes()) {
+				HECrypto::decrypt_cfb_aes256(encryption_key.ptr(), iv.ptr(), data.ptr(), data.ptrw(), ds);
+			} else {
+				CryptoCore::decrypt_cfb(data.ptrw(), data.ptrw(), ds, encryption_key.ptrw(), encryption_key.size(), iv.ptrw());
+			}
 			HEPackProtection::wipe(encryption_key);
 			HEPackProtection::wipe(key);
 			data.resize(length);

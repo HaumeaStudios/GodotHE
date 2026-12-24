@@ -34,6 +34,7 @@
 #include "core/error/error_macros.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/io/he_crypto.h"
 #include "core/io/marshalls.h"
 #include "core/os/os.h"
 
@@ -296,6 +297,21 @@ Vector<uint8_t> HEPackProtection::derive_key(const Vector<uint8_t> &p_key, const
 	return derived;
 }
 
+template <typename T>
+static void _hash_parts(const uint8_t p_pad[64], const Vector<const uint8_t *> &p_parts, const Vector<uint64_t> &p_sizes, uint8_t r_hash[32]) {
+	T context;
+	if constexpr (std::is_same_v<T, CryptoCore::SHA256Context>) {
+		context.start();
+	}
+	context.update(p_pad, 64);
+	for (int i = 0; i < p_parts.size(); i++) {
+		if (p_sizes[i] > 0) {
+			context.update(p_parts[i], p_sizes[i]);
+		}
+	}
+	context.finish(r_hash);
+}
+
 void HEPackProtection::hmac_sha256(const Vector<uint8_t> &p_key, const Vector<const uint8_t *> &p_parts, const Vector<uint64_t> &p_sizes, uint8_t r_tag[TAG_SIZE]) {
 	ERR_FAIL_COND(p_key.size() != KEY_SIZE || p_parts.size() != p_sizes.size());
 	constexpr int BLOCK_SIZE = 64;
@@ -308,21 +324,9 @@ void HEPackProtection::hmac_sha256(const Vector<uint8_t> &p_key, const Vector<co
 	}
 
 	uint8_t inner[32];
-	CryptoCore::SHA256Context context;
-	context.start();
-	context.update(inner_pad, BLOCK_SIZE);
-	for (int i = 0; i < p_parts.size(); i++) {
-		if (p_sizes[i] > 0) {
-			context.update(p_parts[i], p_sizes[i]);
-		}
-	}
-	context.finish(inner);
-
-	CryptoCore::SHA256Context outer;
-	outer.start();
-	outer.update(outer_pad, BLOCK_SIZE);
-	outer.update(inner, sizeof(inner));
-	outer.finish(r_tag);
+	const auto hash_parts = HECrypto::has_sha256() ? _hash_parts<HECrypto::SHA256> : _hash_parts<CryptoCore::SHA256Context>;
+	hash_parts(inner_pad, p_parts, p_sizes, inner);
+	hash_parts(outer_pad, { inner }, { sizeof(inner) }, r_tag);
 	wipe_memory(inner_pad, sizeof(inner_pad));
 	wipe_memory(outer_pad, sizeof(outer_pad));
 }
