@@ -176,6 +176,8 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      # Gradle needs SCons, even with the libraries already built.
+      - uses: ./.github/actions/godot-deps
       - uses: actions/download-artifact@v8
         with:
           pattern: android-*
