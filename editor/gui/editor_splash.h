@@ -33,7 +33,7 @@
 #include "core/io/image.h"
 #include "core/string/ustring.h"
 
-// Small window shown while the editor loads, keeping the main window hidden. Windows only.
+// Small window shown while the editor loads, keeping the main window hidden. Windows and macOS only.
 class EditorSplash {
 public:
 	static void show(const Ref<Image> &p_art, const Ref<Image> &p_icon, const String &p_title, const String &p_project);

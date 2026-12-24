@@ -248,7 +248,7 @@ void EditorSplash::close() {
 	splash = nullptr;
 }
 
-#else
+#elif !defined(MACOS_ENABLED) // See platform/macos/editor/editor_splash_macos.mm.
 
 void EditorSplash::show(const Ref<Image> &p_art, const Ref<Image> &p_icon, const String &p_title, const String &p_project) {}
 void EditorSplash::set_status(const String &p_status) {}

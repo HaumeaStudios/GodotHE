@@ -370,7 +370,7 @@ protected:
 	static bool _get_window_early_clear_override(Color &r_color);
 
 public:
-	// Set before creating the display server to keep the main window out of sight until it is uncloaked. Windows only.
+	// Set before creating the display server to keep the main window out of sight until it is uncloaked. Windows and macOS only.
 	static inline bool cloak_main_window = false;
 	// Fades borderless subwindows in and out, except popups. Windows only.
 	static inline bool animate_subwindows = false;

@@ -255,6 +255,9 @@ DisplayServerEnums::WindowID DisplayServerMacOS::_create_window(DisplayServerEnu
 	window_id_counter++;
 
 	WindowData &wd = windows[id];
+	if (cloak_main_window && id == DisplayServerEnums::MAIN_WINDOW_ID) {
+		[wd.window_object setAlphaValue:0.0];
+	}
 	window_set_mode(p_mode, id);
 
 	const NSRect contentRect = [wd.window_view frame];
