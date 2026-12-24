@@ -52,7 +52,6 @@
 namespace {
 
 constexpr int MARKER_SIZE = 32;
-constexpr int MARKER_VERSION_AT = 14;
 constexpr uint8_t SLOT_SPLIT = 1; // In the first byte of a filled slot, the rest of its marker is random.
 
 struct KeySlot {
@@ -332,6 +331,7 @@ void HEPackProtection::hmac_sha256(const Vector<uint8_t> &p_key, const Vector<co
 }
 
 #ifdef TOOLS_ENABLED
+constexpr int MARKER_VERSION_AT = 14;
 
 Vector<uint8_t> HEPackProtection::generate_key() {
 	Vector<uint8_t> key;

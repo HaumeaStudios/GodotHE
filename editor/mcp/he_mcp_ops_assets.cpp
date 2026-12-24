@@ -755,6 +755,7 @@ void HEMCPOps::register_assets(HEMCPTools *p_tools) {
 		struct Item {
 			MeshInstance3D *mesh = nullptr;
 			Node3D *body = nullptr;
+			bool operator<(const Item &p_other) const { return mesh->get_index(false) < p_other.mesh->get_index(false); }
 		};
 		Vector<Item> items;
 		HashSet<Node *> used;
@@ -825,11 +826,8 @@ void HEMCPOps::register_assets(HEMCPTools *p_tools) {
 		}
 		if (wrap) {
 			// In order, since each one moves the ones after it.
-			struct IndexCompare {
-				bool operator()(const Item &p_a, const Item &p_b) const { return p_a.mesh->get_index(false) < p_b.mesh->get_index(false); }
-			};
 			Vector<Item> sorted = items;
-			sorted.sort_custom<IndexCompare>();
+			sorted.sort();
 			for (const Item &item : sorted) {
 				undo_redo->add_undo_method(item.mesh->get_parent(), "move_child", item.mesh, item.mesh->get_index(false));
 			}
