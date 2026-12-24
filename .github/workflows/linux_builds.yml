@@ -281,6 +281,9 @@ jobs:
       - name: Test project export
         uses: ./.github/actions/godot-project-export
         if: matrix.proj-export
+        env:
+          # The editor can't run protected packs.
+          GODOT_HE_PROTECT: "0"
         with:
           bin: ${{ matrix.bin }}
 
