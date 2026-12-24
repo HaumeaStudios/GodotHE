@@ -1533,7 +1533,7 @@ Variant GDScriptFunction::_call_native(GDScriptInstance *p_instance, const Varia
 #endif
 
 	if (unlikely(outcome == HEGDScriptNative::RESULT_VM)) {
-		const Variant self = stack[ADDR_STACK_SELF]; // It can be the last reference to the instance.
+		[[maybe_unused]] const Variant self = stack[ADDR_STACK_SELF]; // It can be the last reference to the instance.
 		language->exit_function();
 		HEGDScriptNative::call_depth--;
 		stack[ADDR_STACK_SELF].~Variant();

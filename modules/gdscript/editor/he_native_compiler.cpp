@@ -58,6 +58,8 @@
 #include "editor/gui/progress_dialog.h"
 #include "editor/settings/editor_settings.h"
 
+#include <cstdio>
+
 using F = GDScriptFunction;
 
 static constexpr int MAX_FILE_SIZE = 400000; // Characters.
