@@ -4911,8 +4911,11 @@ void WaylandThread::window_try_set_mode(DisplayServerEnums::WindowID p_window_id
 		return;
 	}
 
+	// Minimizing keeps the current state, so that the window comes back as it was.
+	const bool minimize = p_window_mode == DisplayServerEnums::WINDOW_MODE_MINIMIZED;
+
 	// Return back to a windowed state so that we can apply what the user asked.
-	switch (ws.mode) {
+	switch (minimize ? DisplayServerEnums::WINDOW_MODE_WINDOWED : ws.mode) {
 		case DisplayServerEnums::WINDOW_MODE_WINDOWED: {
 			// Do nothing.
 		} break;
@@ -4956,7 +4959,7 @@ void WaylandThread::window_try_set_mode(DisplayServerEnums::WindowID p_window_id
 	// TODO: Async?
 	wl_display_roundtrip(wl_display);
 
-	if (ws.mode != DisplayServerEnums::WINDOW_MODE_WINDOWED) {
+	if (!minimize && ws.mode != DisplayServerEnums::WINDOW_MODE_WINDOWED) {
 		// The compositor refused our "normalization" request. It'd be useless or
 		// unpredictable to attempt setting a new state. We're done.
 		return;
