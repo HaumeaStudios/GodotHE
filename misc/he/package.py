@@ -7,10 +7,11 @@ import struct
 import sys
 import zipfile
 
+from methods import get_version_info
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
 
-from methods import get_version_info
 
 TEMPLATES = {
     "godot.windows.template_{0}.x86_64.exe": "windows_{0}_x86_64.exe",

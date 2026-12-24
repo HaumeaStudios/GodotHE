@@ -44,6 +44,7 @@
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "editor/export/editor_export.h"
+#include "editor/export/he_template_source.h"
 #include "editor/file_system/editor_file_system.h"
 #include "editor/file_system/editor_paths.h"
 #include "editor/gui/editor_bottom_panel.h"
@@ -77,9 +78,6 @@ void ExportTemplateManager::_request_mirrors() {
 	if (!strcmp(GODOT_VERSION_STATUS, "dev") || !strcmp(GODOT_VERSION_STATUS, "beta") || !strcmp(GODOT_VERSION_STATUS, "rc")) {
 		_set_empty_mirror_list();
 		mirrors_list->set_tooltip_text(TTRC("Official export templates aren't available for development builds."));
-	} else if (godot_he_is_build()) {
-		_set_empty_mirror_list();
-		mirrors_list->set_tooltip_text(TTRC("Official export templates aren't available for Godot HE builds."));
 #ifdef REAL_T_IS_DOUBLE
 	} else if (true) {
 		_set_empty_mirror_list();
@@ -92,7 +90,7 @@ void ExportTemplateManager::_request_mirrors() {
 	}
 
 	if (mirrors_list->get_tooltip_text().is_empty()) {
-		const String mirrors_metadata_url = vformat("https://godotengine.org/mirrorlist/%s.json", GODOT_VERSION_FULL_CONFIG);
+		const String mirrors_metadata_url = godot_he_is_build() ? HETemplateSource::get_manifest_url() : vformat("https://godotengine.org/mirrorlist/%s.json", GODOT_VERSION_FULL_CONFIG);
 		mirrors_requester->request(mirrors_metadata_url);
 	}
 }
@@ -126,6 +124,14 @@ void ExportTemplateManager::_mirrors_request_completed(int p_result, int p_respo
 	bool mirrors_available = false;
 
 	Dictionary mirror_data = json.get_data();
+	if (godot_he_is_build()) {
+		const String manifest_error = HETemplateSource::load_manifest(mirror_data);
+		if (!manifest_error.is_empty()) {
+			EditorNode::get_singleton()->show_warning(manifest_error);
+			_set_empty_mirror_list();
+			return;
+		}
+	}
 	if (mirror_data.has("mirrors")) {
 		Array mirrors = mirror_data["mirrors"];
 		for (const Variant &mirror : mirrors) {
@@ -2175,6 +2181,14 @@ void TemplateDownloader::_download_completed() {
 	}
 
 	DirAccess::remove_absolute(mini_zip_path);
+
+	if (godot_he_is_build()) {
+		const String check_error = HETemplateSource::check_file(filename, extracted_data);
+		if (!check_error.is_empty()) {
+			_download_failed(check_error);
+			return;
+		}
+	}
 
 	f = FileAccess::open(target_directory.path_join(filename), FileAccess::WRITE);
 	if (f.is_null()) {
