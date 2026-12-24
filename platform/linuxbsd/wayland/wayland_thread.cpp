@@ -1670,6 +1670,12 @@ void WaylandThread::libdecor_frame_on_configure(struct libdecor_frame *frame, st
 	WindowState *ws = (WindowState *)user_data;
 	ERR_FAIL_NULL(ws);
 
+	if (!ws->ready && !libdecor_frame_is_visible(frame)) {
+		// libdecor only forwards this to the compositor once it knows the decoration
+		// mode, so hiding the frame right after creating the window is not enough.
+		libdecor_frame_set_visibility(frame, false);
+	}
+
 	ws->ready = true;
 
 	int width = 0;
