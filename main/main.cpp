@@ -3481,7 +3481,7 @@ Error Main::setup2(bool p_show_boot_logo) {
 			window_flags |= DisplayServerEnums::WINDOW_FLAG_EXTEND_TO_TITLE_BIT;
 		}
 #endif
-#if defined(TOOLS_ENABLED) && defined(WINDOWS_ENABLED)
+#if defined(TOOLS_ENABLED) && (defined(WINDOWS_ENABLED) || defined(LINUXBSD_ENABLED))
 		// Create the window borderless, so the native decorations never show up.
 		if ((project_manager || editor) && init_custom_window_frame) {
 			window_flags |= DisplayServerEnums::WINDOW_FLAG_BORDERLESS_BIT;
