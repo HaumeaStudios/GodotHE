@@ -1109,10 +1109,7 @@ String HENativeCompiler::_find_installed_compiler(const String &p_platform, cons
 		const String vswhere = OS::get_singleton()->get_environment("ProgramFiles(x86)").replace_char('\\', '/').path_join("Microsoft Visual Studio/Installer/vswhere.exe");
 		if (FileAccess::exists(vswhere)) {
 			const String component = p_architecture == "arm64" ? "Microsoft.VisualStudio.Component.VC.Tools.ARM64" : "Microsoft.VisualStudio.Component.VC.Tools.x86.x64";
-			List<String> arguments;
-			for (const String argument : { "-latest", "-products", "*", "-requires", component.utf8().get_data(), "-property", "installationPath", "-utf8" }) {
-				arguments.push_back(argument);
-			}
+			const List<String> arguments = { "-latest", "-products", "*", "-requires", component, "-property", "installationPath", "-utf8" };
 			String output;
 			int exit_code = -1;
 			if (OS::get_singleton()->execute(vswhere, arguments, &output, &exit_code) == OK && exit_code == 0) {
