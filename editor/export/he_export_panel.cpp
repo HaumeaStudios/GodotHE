@@ -171,7 +171,7 @@ HEExportPanel::HEExportPanel() {
 
 	native_symbols = memnew(CheckButton);
 	native_symbols->set_text(TTRC("Symbols for Native Debuggers and Profilers"));
-	native_symbols->set_tooltip_text(TTRC("Writes the names of the functions of the scripts in a file apart, in the \".godot/he/native/symbols\" folder. It is never exported. Only for Windows, Linux and Android."));
+	native_symbols->set_tooltip_text(TTRC("Writes the names of the functions of the scripts in a file apart, in the \".godot/he/native/symbols\" folder. It is never exported. Only for Windows, Linux and Android, and for Apple systems when exporting from macOS."));
 	native_symbols->connect(SceneStringName(toggled), callable_mp(this, &HEExportPanel::_native_symbols_toggled));
 	add_child(native_symbols);
 

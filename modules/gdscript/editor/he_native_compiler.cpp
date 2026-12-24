@@ -1148,7 +1148,13 @@ static Error _finish_build(const String &p_dir, const String &p_output, String &
 	Error err = DirAccess::copy_absolute(p_dir.path_join("library.dll"), p_output);
 	if (err == OK && !p_symbols.is_empty()) {
 		DirAccess::make_dir_recursive_absolute(p_symbols.get_base_dir());
-		err = DirAccess::copy_absolute(p_dir.path_join("library.symbols"), p_symbols);
+		const String built = p_dir.path_join("library.symbols");
+		if (DirAccess::dir_exists_absolute(built)) {
+			_remove_build_dir(p_symbols); // Of the same scripts, exported before.
+			err = DirAccess::rename_absolute(built, p_symbols);
+		} else {
+			err = DirAccess::copy_absolute(built, p_symbols);
+		}
 	}
 
 	_remove_build_dir(p_dir);
@@ -1274,6 +1280,7 @@ struct HEToolClang : public HEBuildTool {
 	List<String> link_arguments;
 	String built; // The linker chooses the name of the symbols with the one of the library.
 	bool windows = false;
+	bool apple = false;
 	bool web = false;
 	bool web_threads = false;
 
@@ -1346,6 +1353,17 @@ struct HEToolClang : public HEBuildTool {
 		return !process.failed;
 	}
 
+	bool run_program(const String &p_program, const List<String> &p_arguments) {
+		HEBuildProcess process;
+		process.program = p_program;
+		process.arguments = p_arguments;
+		process.run();
+		if (process.failed) {
+			log += process.log + "\n" + vformat("\"%s\" failed. The symbols need the Command Line Tools of Xcode.", p_program);
+		}
+		return !process.failed;
+	}
+
 	virtual bool link(const Vector<String> &p_files) override {
 		Vector<String> own_files = { "library" };
 		if (web_threads) {
@@ -1372,6 +1390,14 @@ struct HEToolClang : public HEBuildTool {
 			return link_objects(built + ".dll", { "-g" }) &&
 					DirAccess::rename_absolute(dir.path_join(built + ".dll"), dir.path_join("library.dll")) == OK &&
 					DirAccess::rename_absolute(dir.path_join(built + ".pdb"), dir.path_join("library.symbols")) == OK;
+		}
+		if (symbols && apple) {
+			// Debuggers match both files by the UUID of the library, so it can't be linked twice. The symbols are read from the objects.
+			const String library = dir.path_join(built);
+			return link_objects(built, { "-g" }) &&
+					run_program("/usr/bin/dsymutil", { library, "-o", dir.path_join("library.symbols") }) &&
+					run_program("/usr/bin/strip", { "-S", "-x", library }) &&
+					DirAccess::rename_absolute(library, dir.path_join("library.dll")) == OK;
 		}
 		// Twice, since not every compiler comes with a tool to take the symbols out.
 		return link_objects("library.dll", { "-s" }) && (!symbols || link_objects("library.symbols", { "-g" }));
@@ -1528,6 +1554,7 @@ Error HENativeCompiler::build(const Options &p_options, String &r_error) {
 	const String dir = output.get_basename() + "_build";
 	const bool with_symbols = p_options.symbols && has_symbols(p_options.platform);
 	const bool windows = p_options.platform == "windows";
+	const bool apple = p_options.platform == "macos" || p_options.platform == "ios" || p_options.platform == "visionos";
 	const String id = _get_id();
 	const String symbols_name = "he_scripts_" + id.left(8);
 
@@ -1543,8 +1570,9 @@ Error HENativeCompiler::build(const Options &p_options, String &r_error) {
 	} else {
 		const bool zig = compiler.get_file().get_basename() == "zig";
 		clang.program = compiler;
-		clang.built = symbols_name;
+		clang.built = apple ? output.get_file() : symbols_name;
 		clang.windows = windows;
+		clang.apple = apple;
 		clang.web = p_options.platform == "web";
 		clang.web_threads = clang.web && p_options.architecture == "wasm32_threads";
 		if (clang.web && !zig) {
@@ -1585,7 +1613,7 @@ Error HENativeCompiler::build(const Options &p_options, String &r_error) {
 			clang.link_arguments.push_back("-nostdlib");
 			clang.link_arguments.push_back("-lcompiler_rt");
 		}
-		if (p_options.platform == "macos" || p_options.platform == "ios" || p_options.platform == "visionos") {
+		if (apple) {
 			// The default one has the folder where it was built.
 			String install_name = output.get_file();
 			if (p_options.platform != "macos") {
@@ -1600,7 +1628,7 @@ Error HENativeCompiler::build(const Options &p_options, String &r_error) {
 			clang.link_arguments.push_back("-Wl,-soname," + output.get_file());
 			clang.link_arguments.push_back("-Wl,-z,max-page-size=16384");
 		}
-		if (with_symbols && !windows) {
+		if (with_symbols && !windows && !apple) {
 			clang.link_arguments.push_back("-Wl,--build-id=0x" + id);
 		}
 	}
@@ -1638,8 +1666,13 @@ Error HENativeCompiler::build(const Options &p_options, String &r_error) {
 	String symbols_path;
 	if (with_symbols) {
 		// Debuggers look for the files by these names.
-		symbols_path = ProjectSettings::get_singleton()->globalize_path(get_symbols_path(p_options, id)).path_join(p_options.architecture);
-		symbols_path = symbols_path.path_join(windows ? symbols_name + ".pdb" : ".build-id/" + id.left(2) + "/" + id.substr(2) + ".debug");
+		const String symbols_dir = p_options.symbols_dir.is_empty() ? get_symbols_path(p_options, id) : p_options.symbols_dir;
+		symbols_path = ProjectSettings::get_singleton()->globalize_path(symbols_dir).path_join(p_options.architecture);
+		if (apple) {
+			symbols_path = symbols_path.path_join(output.get_file() + ".dSYM");
+		} else {
+			symbols_path = symbols_path.path_join(windows ? symbols_name + ".pdb" : ".build-id/" + id.left(2) + "/" + id.substr(2) + ".debug");
+		}
 	}
 	return _finish_build(dir, output, r_error, symbols_path);
 }
@@ -2110,6 +2143,8 @@ int HENativeCompiler::run_request(const String &p_path) {
 			target.platform = options.platform;
 			target.architecture = architecture;
 			target.symbols = compiler.symbols;
+			// All the architectures together, although each library has its own folder.
+			target.symbols_dir = get_symbols_path(options, compiler._get_id());
 			target.only_native = only_native;
 			target.objects_dir = request->get_value("request", "objects_dir", String());
 			target.output = get_library_path(options, architecture);

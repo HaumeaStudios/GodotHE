@@ -51,6 +51,7 @@ public:
 		bool only_native = false;
 		bool lines = false; // Keep track of the lines in release code.
 		bool symbols = false; // Names and lines of the scripts for native debuggers and profilers, in other files.
+		String symbols_dir; // Next to the output if empty.
 		String objects_dir; // Keeps the built files there to use them again.
 		PackedStringArray built_in_scripts; // Paths inside of scenes and resources.
 	};
@@ -150,7 +151,15 @@ public:
 	// The result has the keys that `run_request` writes.
 	// With several architectures, separated by commas, there is a library in a folder for each one.
 	static String get_library_path(const Options &p_options, const String &p_architecture);
-	static bool has_symbols(const String &p_platform) { return p_platform == "windows" || p_platform == "linux" || p_platform == "android"; }
+	static bool has_symbols(const String &p_platform) {
+#ifdef MACOS_ENABLED
+		// Only macOS has the tool that writes them.
+		if (p_platform == "macos" || p_platform == "ios" || p_platform == "visionos") {
+			return true;
+		}
+#endif
+		return p_platform == "windows" || p_platform == "linux" || p_platform == "android";
+	}
 	static String get_symbols_path(const Options &p_options, const String &p_id) { return p_options.output.get_base_dir().path_join("symbols").path_join(p_id); }
 	static Error compile_scripts(const PackedStringArray &p_scripts, bool p_release, const Options &p_options, Dictionary &r_result, String &r_error);
 	static String get_host_platform();
