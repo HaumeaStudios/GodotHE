@@ -79,6 +79,7 @@ void EditorWindowFrame::apply_to_main_window() {
 	if (ds->window_get_flag(DisplayServerEnums::WINDOW_FLAG_BORDERLESS)) {
 		return;
 	}
+#ifdef WINDOWS_ENABLED
 	const bool was_maximized = ds->window_get_mode() == DisplayServerEnums::WINDOW_MODE_MAXIMIZED;
 	if (was_maximized) {
 		ds->window_set_mode(DisplayServerEnums::WINDOW_MODE_WINDOWED);
@@ -88,6 +89,10 @@ void EditorWindowFrame::apply_to_main_window() {
 		// Maximize again so the borderless window leaves the taskbar visible.
 		ds->window_set_mode(DisplayServerEnums::WINDOW_MODE_MAXIMIZED);
 	}
+#else
+	// X11 changes the mode later, so maximizing again right away would be ignored.
+	ds->window_set_flag(DisplayServerEnums::WINDOW_FLAG_BORDERLESS, true);
+#endif
 }
 
 bool EditorWindowFrame::is_maximized(const Window *p_window) {
