@@ -250,14 +250,13 @@ static bool set_flat_box(HEMCPTools *p_tools, HEMCPOps::Call p_call, const Ref<S
 }
 
 void HEMCPOps::register_assets(HEMCPTools *p_tools) {
-	HEMCPTools *t = p_tools;
 	const HEMCPTools::Access READ = HEMCPTools::ACCESS_READ_ONLY;
 	const HEMCPTools::Access EDIT = HEMCPTools::ACCESS_FULL;
 	// Where a new resource goes, see deliver_resource().
 #define HE_MCP_TARGET " path:string property:string save_path:string overwrite:boolean"
 
-	t->_add_group("resource", "Resources, in files or inside the nodes of the open scene. New ones go to a property of a node, given with \"path\" and \"property\", to a file, given with \"save_path\", or to both.");
-	t->_add_operation("resource", "get", READ, "file:string path:string property:string depth:integer all:boolean", "Properties of a resource file, or of the resource in a property of a node, with the resources inside it up to a depth.", HE_MCP_OP {
+	p_tools->_add_group("resource", "Resources, in files or inside the nodes of the open scene. New ones go to a property of a node, given with \"path\" and \"property\", to a file, given with \"save_path\", or to both.");
+	p_tools->_add_operation("resource", "get", READ, "file:string path:string property:string depth:integer all:boolean", "Properties of a resource file, or of the resource in a property of a node, with the resources inside it up to a depth.", HE_MCP_OP {
 		Ref<Resource> resource;
 		if (c->arguments.has("file")) {
 			resource = load_resource(t, c, get_string(c, "file"));
@@ -281,7 +280,7 @@ void HEMCPOps::register_assets(HEMCPTools *p_tools) {
 			return;
 		}
 		c->finish(describe_deep(resource, CLAMP(int(c->arguments.get("depth", 2)), 1, 5))); });
-	t->_add_operation("resource", "classes", READ, "base:string", "Resource classes that can be created, of a base class such as Shape3D. Their properties are in class_docs.", HE_MCP_OP {
+	p_tools->_add_operation("resource", "classes", READ, "base:string", "Resource classes that can be created, of a base class such as Shape3D. Their properties are in class_docs.", HE_MCP_OP {
 		const String base = get_string(c, "base", "Resource");
 		LocalVector<StringName> classes;
 		ClassDB::get_inheriters_from_class(base, classes);
@@ -303,12 +302,12 @@ void HEMCPOps::register_assets(HEMCPTools *p_tools) {
 			}
 		}
 		c->finish(names); });
-	t->_add_operation("resource", "create", EDIT, "class:string! properties:object" HE_MCP_TARGET, "Creates a resource. Resources inside it are written as {\"class\": ..., \"properties\": {...}}.", HE_MCP_OP {
+	p_tools->_add_operation("resource", "create", EDIT, "class:string! properties:object" HE_MCP_TARGET, "Creates a resource. Resources inside it are written as {\"class\": ..., \"properties\": {...}}.", HE_MCP_OP {
 		const Ref<Resource> resource = create_resource(t, c, get_string(c, "class"), c->arguments.get("properties", Dictionary()));
 		if (resource.is_valid()) {
 			deliver_resource(t, c, resource);
 		} });
-	t->_add_operation("resource", "set", EDIT, "file:string! properties:object!", "Changes properties of a resource file and saves it. Can't be undone.", HE_MCP_OP {
+	p_tools->_add_operation("resource", "set", EDIT, "file:string! properties:object!", "Changes properties of a resource file and saves it. Can't be undone.", HE_MCP_OP {
 		const String path = get_string(c, "file");
 		if (FileAccess::exists(path + ".import")) {
 			c->fail("Imported files are changed with file.import_set.");
@@ -333,7 +332,7 @@ void HEMCPOps::register_assets(HEMCPTools *p_tools) {
 		if (store_resource(t, c, resource, path, true)) {
 			c->finish(describe_deep(resource, 1));
 		} });
-	t->_add_operation("resource", "curve", EDIT, "points:values! class:string" HE_MCP_TARGET, "Creates a Curve, Curve2D or Curve3D. Points are positions, or {position, in, out, tilt} in 2D and 3D and {position, left_tangent, right_tangent, linear} in a Curve.", HE_MCP_OP {
+	p_tools->_add_operation("resource", "curve", EDIT, "points:values! class:string" HE_MCP_TARGET, "Creates a Curve, Curve2D or Curve3D. Points are positions, or {position, in, out, tilt} in 2D and 3D and {position, left_tangent, right_tangent, linear} in a Curve.", HE_MCP_OP {
 		int type = 0;
 		if (!get_choice(c, "class", { "Curve", "Curve2D", "Curve3D" }, type, 0)) {
 			return;
@@ -343,7 +342,7 @@ void HEMCPOps::register_assets(HEMCPTools *p_tools) {
 		if (set_curve_points(t, c, curve, c->arguments["points"])) {
 			deliver_resource(t, c, curve);
 		} });
-	t->_add_operation("resource", "gradient", EDIT, "stops:objects! width:integer height:integer fill:string only_gradient:boolean" HE_MCP_TARGET, "Creates a GradientTexture2D from stops {offset, color}, or only its Gradient. fill: linear, radial, square or conic.", HE_MCP_OP {
+	p_tools->_add_operation("resource", "gradient", EDIT, "stops:objects! width:integer height:integer fill:string only_gradient:boolean" HE_MCP_TARGET, "Creates a GradientTexture2D from stops {offset, color}, or only its Gradient. fill: linear, radial, square or conic.", HE_MCP_OP {
 		int fill = 0;
 		if (!get_choice(c, "fill", { "linear", "radial", "square", "conic" }, fill, 0)) {
 			return;
@@ -382,7 +381,7 @@ void HEMCPOps::register_assets(HEMCPTools *p_tools) {
 			texture->set_fill_to(Vector2(1, 0.5));
 		}
 		deliver_resource(t, c, texture); });
-	t->_add_operation("resource", "noise", EDIT, "type:string width:integer height:integer frequency:number seed:integer octaves:integer seamless:boolean as_normal_map:boolean" HE_MCP_TARGET, "Creates a NoiseTexture2D. type: simplex, simplex_smooth, perlin, cellular, value or value_cubic.", HE_MCP_OP {
+	p_tools->_add_operation("resource", "noise", EDIT, "type:string width:integer height:integer frequency:number seed:integer octaves:integer seamless:boolean as_normal_map:boolean" HE_MCP_TARGET, "Creates a NoiseTexture2D. type: simplex, simplex_smooth, perlin, cellular, value or value_cubic.", HE_MCP_OP {
 		int type = 0;
 		if (!get_choice(c, "type", { "value", "value_cubic", "perlin", "cellular", "simplex", "simplex_smooth" }, type, 5)) {
 			return;
@@ -407,7 +406,7 @@ void HEMCPOps::register_assets(HEMCPTools *p_tools) {
 			texture->set("noise", noise);
 			deliver_resource(t, c, texture);
 		} });
-	t->_add_operation("resource", "environment", EDIT, "preset:string sky:object properties:object" HE_MCP_TARGET, "Creates an Environment with a procedural sky, for a WorldEnvironment. preset: clear, sunset, night, fog or empty. sky: properties of ProceduralSkyMaterial.", HE_MCP_OP {
+	p_tools->_add_operation("resource", "environment", EDIT, "preset:string sky:object properties:object" HE_MCP_TARGET, "Creates an Environment with a procedural sky, for a WorldEnvironment. preset: clear, sunset, night, fog or empty. sky: properties of ProceduralSkyMaterial.", HE_MCP_OP {
 		int preset = 0;
 		if (!get_choice(c, "preset", { "clear", "sunset", "night", "fog", "empty" }, preset, 0)) {
 			return;
@@ -452,7 +451,7 @@ void HEMCPOps::register_assets(HEMCPTools *p_tools) {
 		if (set_properties(t, c, environment.ptr(), c->arguments.get("properties", Dictionary()))) {
 			deliver_resource(t, c, environment);
 		} });
-	t->_add_operation("resource", "sprite_frames", EDIT, "animations:objects!" HE_MCP_TARGET, "Creates SpriteFrames. Each animation is {name, fps, loop, frames} or, for a sheet, {name, fps, loop, texture, columns, rows, from, count}. Each frame is a texture path or {texture, region: [x, y, w, h], duration}. loop: none, linear or pingpong.", HE_MCP_OP {
+	p_tools->_add_operation("resource", "sprite_frames", EDIT, "animations:objects!" HE_MCP_TARGET, "Creates SpriteFrames. Each animation is {name, fps, loop, frames} or, for a sheet, {name, fps, loop, texture, columns, rows, from, count}. Each frame is a texture path or {texture, region: [x, y, w, h], duration}. loop: none, linear or pingpong.", HE_MCP_OP {
 		Ref<SpriteFrames> frames;
 		frames.instantiate();
 		frames->remove_animation("default");
@@ -532,7 +531,7 @@ void HEMCPOps::register_assets(HEMCPTools *p_tools) {
 			}
 		}
 		deliver_resource(t, c, frames); });
-	t->_add_operation("resource", "multimesh", EDIT, "path:string! instances:objects! mesh:string mesh_node:string", "Places the copies of a MultiMeshInstance3D. Each instance is {position, rotation in degrees, scale} or {transform}, and can have color and custom_data. The mesh comes from a file, from a MeshInstance3D or stays the same.", HE_MCP_OP {
+	p_tools->_add_operation("resource", "multimesh", EDIT, "path:string! instances:objects! mesh:string mesh_node:string", "Places the copies of a MultiMeshInstance3D. Each instance is {position, rotation in degrees, scale} or {transform}, and can have color and custom_data. The mesh comes from a file, from a MeshInstance3D or stays the same.", HE_MCP_OP {
 		MultiMeshInstance3D *node = Object::cast_to<MultiMeshInstance3D>(get_node(t, c, "path", "MultiMeshInstance3D"));
 		if (!node) {
 			return;
@@ -608,7 +607,7 @@ void HEMCPOps::register_assets(HEMCPTools *p_tools) {
 		add_changes(undo_redo, node, { { "multimesh", multimesh } });
 		undo_redo->commit_action();
 		c->finish(vformat("%d instances placed.", int(instances.size()))); });
-	t->_add_operation("resource", "surfaces", READ, "path:string!", "Surfaces of the mesh of a MeshInstance3D: name, primitive, vertices, data and material.", HE_MCP_OP {
+	p_tools->_add_operation("resource", "surfaces", READ, "path:string!", "Surfaces of the mesh of a MeshInstance3D: name, primitive, vertices, data and material.", HE_MCP_OP {
 		MeshInstance3D *node = Object::cast_to<MeshInstance3D>(get_node(t, c, "path", "MeshInstance3D", false));
 		if (!node) {
 			return;
@@ -648,7 +647,7 @@ void HEMCPOps::register_assets(HEMCPTools *p_tools) {
 		result["material_overlay"] = to_json(node->get_material_overlay());
 		result["surfaces"] = surfaces;
 		c->finish(result); });
-	t->_add_operation("resource", "shape_fit", EDIT, "path:string! source:string shape:string", "Gives a CollisionShape2D or CollisionShape3D a shape with the size of a visual node, by default the only one next to it or to its parent. shape: box, sphere, capsule, cylinder, convex or trimesh in 3D and rectangle, circle or capsule in 2D.", HE_MCP_OP {
+	p_tools->_add_operation("resource", "shape_fit", EDIT, "path:string! source:string shape:string", "Gives a CollisionShape2D or CollisionShape3D a shape with the size of a visual node, by default the only one next to it or to its parent. shape: box, sphere, capsule, cylinder, convex or trimesh in 3D and rectangle, circle or capsule in 2D.", HE_MCP_OP {
 		Node *node = get_node(t, c, "path");
 		if (!node) {
 			return;
@@ -741,7 +740,7 @@ void HEMCPOps::register_assets(HEMCPTools *p_tools) {
 		result["source"] = String(get_root()->get_path_to(source));
 		result["shape"] = describe_deep(node->get("shape"), 1);
 		c->finish(result); });
-	t->_add_operation("resource", "shape_generate", EDIT, "paths:array! shape:string body:string wrap:boolean", "Adds a physics body with a shape to each MeshInstance3D. shape: auto, box, sphere, capsule, cylinder, convex or trimesh. body: static, area, rigid or character. Meshes go under the body with \"wrap\", and always with rigid and character.", HE_MCP_OP {
+	p_tools->_add_operation("resource", "shape_generate", EDIT, "paths:array! shape:string body:string wrap:boolean", "Adds a physics body with a shape to each MeshInstance3D. shape: auto, box, sphere, capsule, cylinder, convex or trimesh. body: static, area, rigid or character. Meshes go under the body with \"wrap\", and always with rigid and character.", HE_MCP_OP {
 		int shape = 0;
 		int body = 0;
 		if (!get_choice(c, "shape", get_shapes_3d(), shape, 6) || !get_choice(c, "body", { "static", "area", "rigid", "character" }, body, 0)) {
@@ -844,12 +843,12 @@ void HEMCPOps::register_assets(HEMCPTools *p_tools) {
 		}
 		c->finish(results); });
 
-	t->_add_group("theme", "Themes, the look of Control nodes. Changes to a theme file are saved and can't be undone.");
-	t->_add_operation("theme", "create", EDIT, "save_path:string! overwrite:boolean", "Creates an empty Theme.", HE_MCP_OP {
+	p_tools->_add_group("theme", "Themes, the look of Control nodes. Changes to a theme file are saved and can't be undone.");
+	p_tools->_add_operation("theme", "create", EDIT, "save_path:string! overwrite:boolean", "Creates an empty Theme.", HE_MCP_OP {
 		Ref<Theme> theme;
 		theme.instantiate();
 		deliver_resource(t, c, theme); });
-	t->_add_operation("theme", "set", EDIT, "file:string! type:string! kind:string! name:string! value:any!", "Sets an item of a type such as Button. kind: color, constant, font, font_size, icon or stylebox. Fonts, icons and styleboxes are res:// paths or {class, properties}. A null value removes it.", HE_MCP_OP {
+	p_tools->_add_operation("theme", "set", EDIT, "file:string! type:string! kind:string! name:string! value:any!", "Sets an item of a type such as Button. kind: color, constant, font, font_size, icon or stylebox. Fonts, icons and styleboxes are res:// paths or {class, properties}. A null value removes it.", HE_MCP_OP {
 		const Ref<Theme> theme = load_theme(t, c);
 		int kind = 0;
 		if (theme.is_null() || !get_choice(c, "kind", { "color", "constant", "font", "font_size", "icon", "stylebox" }, kind)) {
@@ -886,7 +885,7 @@ void HEMCPOps::register_assets(HEMCPTools *p_tools) {
 		}
 		theme->set_theme_item(data, name, type, value);
 		store_theme(t, c, theme); });
-	t->_add_operation("theme", "stylebox_flat", EDIT, "file:string! type:string! name:string! properties:object!", "Makes a StyleBoxFlat for an item such as normal, hover or panel. Besides its properties it takes border, corners and margins as a number or {all, side}, and shadow as {size, color, offset}.", HE_MCP_OP {
+	p_tools->_add_operation("theme", "stylebox_flat", EDIT, "file:string! type:string! name:string! properties:object!", "Makes a StyleBoxFlat for an item such as normal, hover or panel. Besides its properties it takes border, corners and margins as a number or {all, side}, and shadow as {size, color, offset}.", HE_MCP_OP {
 		const Ref<Theme> theme = load_theme(t, c);
 		Ref<StyleBoxFlat> box;
 		box.instantiate();
@@ -895,7 +894,7 @@ void HEMCPOps::register_assets(HEMCPTools *p_tools) {
 		}
 		theme->set_stylebox(get_string(c, "name"), get_string(c, "type"), box);
 		store_theme(t, c, theme); });
-	t->_add_operation("theme", "stylebox_texture", EDIT, "file:string! type:string! name:string! texture:string! region:any margins:any stretch_horizontal:string stretch_vertical:string modulate:any draw_center:boolean", "Makes a StyleBoxTexture from an image cut in nine parts. margins: number or {all, left, top, right, bottom}. stretch: stretch, tile or tile_fit.", HE_MCP_OP {
+	p_tools->_add_operation("theme", "stylebox_texture", EDIT, "file:string! type:string! name:string! texture:string! region:any margins:any stretch_horizontal:string stretch_vertical:string modulate:any draw_center:boolean", "Makes a StyleBoxTexture from an image cut in nine parts. margins: number or {all, left, top, right, bottom}. stretch: stretch, tile or tile_fit.", HE_MCP_OP {
 		const Ref<Theme> theme = load_theme(t, c);
 		const Ref<Texture2D> texture = theme.is_valid() ? load_resource(t, c, get_string(c, "texture"), "Texture2D") : Ref<Resource>();
 		int horizontal = 0;
@@ -925,7 +924,7 @@ void HEMCPOps::register_assets(HEMCPTools *p_tools) {
 			theme->set_stylebox(get_string(c, "name"), get_string(c, "type"), box);
 			store_theme(t, c, theme);
 		} });
-	t->_add_operation("theme", "override", EDIT, "path:string! name:string! properties:object!", "Changes a stylebox of one Control only, starting from the one it uses now. Takes the same values as stylebox_flat.", HE_MCP_OP {
+	p_tools->_add_operation("theme", "override", EDIT, "path:string! name:string! properties:object!", "Changes a stylebox of one Control only, starting from the one it uses now. Takes the same values as stylebox_flat.", HE_MCP_OP {
 		Control *control = Object::cast_to<Control>(get_node(t, c, "path", "Control"));
 		if (!control) {
 			return;
@@ -949,7 +948,7 @@ void HEMCPOps::register_assets(HEMCPTools *p_tools) {
 		add_changes(undo_redo, control, { { property, box } });
 		undo_redo->commit_action();
 		c->finish(describe_deep(box, 1)); });
-	t->_add_operation("theme", "apply", EDIT, "path:string! file:string", "Uses a theme in a Control or Window and what is under it. Without \"file\" it removes the theme.", HE_MCP_OP {
+	p_tools->_add_operation("theme", "apply", EDIT, "path:string! file:string", "Uses a theme in a Control or Window and what is under it. Without \"file\" it removes the theme.", HE_MCP_OP {
 		Node *node = get_node(t, c, "path");
 		if (!node) {
 			return;

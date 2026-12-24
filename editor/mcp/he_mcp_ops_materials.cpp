@@ -526,12 +526,11 @@ struct GraphEditor {
 #endif // MODULE_VISUAL_SHADER_ENABLED
 
 void HEMCPOps::register_materials(HEMCPTools *p_tools) {
-	HEMCPTools *t = p_tools;
 	const HEMCPTools::Access READ = HEMCPTools::ACCESS_READ_ONLY;
 	const HEMCPTools::Access EDIT = HEMCPTools::ACCESS_FULL;
 
-	t->_add_group("material", "Materials, in files or in nodes. Enum values can be given by their name.");
-	t->_add_operation("material", "create", EDIT, "type:string properties:object shader:string save_path:string! overwrite:boolean", "Creates a material file. type: standard, orm, canvas_item, shader with the path of a \"shader\", or particles.", HE_MCP_OP {
+	p_tools->_add_group("material", "Materials, in files or in nodes. Enum values can be given by their name.");
+	p_tools->_add_operation("material", "create", EDIT, "type:string properties:object shader:string save_path:string! overwrite:boolean", "Creates a material file. type: standard, orm, canvas_item, shader with the path of a \"shader\", or particles.", HE_MCP_OP {
 		int type = 0;
 		if (!get_choice(c, "type", get_material_types(), type, 0)) {
 			return;
@@ -540,7 +539,7 @@ void HEMCPOps::register_materials(HEMCPTools *p_tools) {
 		if (material.is_valid() && store_resource(t, c, material, get_string(c, "save_path"), c->arguments.get("overwrite", false))) {
 			c->finish(describe_material(material));
 		} });
-	t->_add_operation("material", "preset", EDIT, "preset:string! properties:object path:string slot:string save_path:string overwrite:boolean", "Creates a material with a look: metal, glass, emissive, unlit, matte or ceramic. It goes to a node, a file or both.", HE_MCP_OP {
+	p_tools->_add_operation("material", "preset", EDIT, "preset:string! properties:object path:string slot:string save_path:string overwrite:boolean", "Creates a material with a look: metal, glass, emissive, unlit, matte or ceramic. It goes to a node, a file or both.", HE_MCP_OP {
 		Dictionary values;
 		if (!get_preset(c, values)) {
 			return;
@@ -559,7 +558,7 @@ void HEMCPOps::register_materials(HEMCPTools *p_tools) {
 			c->arguments["property"] = property;
 		}
 		deliver_resource(t, c, material); });
-	t->_add_operation("material", "assign", EDIT, "path:string! file:string type:string properties:object shader:string slot:string save_path:string overwrite:boolean", "Gives a material to a node: the one in \"file\", or a new one of a \"type\". slot: auto, override, overlay, surface_N, canvas or process. With neither file nor type it removes the material.", HE_MCP_OP {
+	p_tools->_add_operation("material", "assign", EDIT, "path:string! file:string type:string properties:object shader:string slot:string save_path:string overwrite:boolean", "Gives a material to a node: the one in \"file\", or a new one of a \"type\". slot: auto, override, overlay, surface_N, canvas or process. With neither file nor type it removes the material.", HE_MCP_OP {
 		Node *node = get_node(t, c, "path");
 		String property;
 		if (!node || !find_slot(c, node, property)) {
@@ -591,7 +590,7 @@ void HEMCPOps::register_materials(HEMCPTools *p_tools) {
 		add_changes(undo_redo, node, { { property, Ref<Material>() } });
 		undo_redo->commit_action();
 		c->finish("Material removed."); });
-	t->_add_operation("material", "get", READ, "file:string path:string slot:string", "Properties of the material of a file or a node, and the uniforms of its shader.", HE_MCP_OP {
+	p_tools->_add_operation("material", "get", READ, "file:string path:string slot:string", "Properties of the material of a file or a node, and the uniforms of its shader.", HE_MCP_OP {
 		Ref<Material> material;
 		if (c->arguments.has("file")) {
 			material = load_resource(t, c, get_string(c, "file"), "Material");
@@ -609,7 +608,7 @@ void HEMCPOps::register_materials(HEMCPTools *p_tools) {
 		if (material.is_valid()) {
 			c->finish(describe_material(material));
 		} });
-	t->_add_operation("material", "set", EDIT, "file:string path:string slot:string properties:object uniforms:object", "Changes properties of the material of a file or a node, and uniforms of a shader material. Changes to files can't be undone.", HE_MCP_OP {
+	p_tools->_add_operation("material", "set", EDIT, "file:string path:string slot:string properties:object uniforms:object", "Changes properties of the material of a file or a node, and uniforms of a shader material. Changes to files can't be undone.", HE_MCP_OP {
 		Ref<Material> material;
 		if (c->arguments.has("file")) {
 			material = load_resource(t, c, get_string(c, "file"), "Material");
@@ -654,8 +653,8 @@ void HEMCPOps::register_materials(HEMCPTools *p_tools) {
 		}
 		c->finish(describe_material(material)); });
 
-	t->_add_group("shader", "Shaders written as text. script_write and script_edit write them and report their errors.");
-	t->_add_operation("shader", "validate", READ, "code:string file:string", "Errors, uniforms and render modes of a shader file, or of the code given. With both, the includes are looked up as if the code were in the file.", HE_MCP_OP {
+	p_tools->_add_group("shader", "Shaders written as text. script_write and script_edit write them and report their errors.");
+	p_tools->_add_operation("shader", "validate", READ, "code:string file:string", "Errors, uniforms and render modes of a shader file, or of the code given. With both, the includes are looked up as if the code were in the file.", HE_MCP_OP {
 		const String path = get_string(c, "file");
 		if (!path.is_empty() && !check_path(t, c, path)) {
 			return;
@@ -666,7 +665,7 @@ void HEMCPOps::register_materials(HEMCPTools *p_tools) {
 		}
 		const String code = c->arguments.has("code") ? get_string(c, "code") : FileAccess::get_file_as_string(path);
 		c->finish(check_shader(code, path, path.get_extension() == "gdshaderinc")); });
-	t->_add_operation("shader", "write", EDIT, "file:string! code:string! overwrite:boolean", "Writes a .gdshader or .gdshaderinc only if it has no errors.", HE_MCP_OP {
+	p_tools->_add_operation("shader", "write", EDIT, "file:string! code:string! overwrite:boolean", "Writes a .gdshader or .gdshaderinc only if it has no errors.", HE_MCP_OP {
 		const String path = get_string(c, "file");
 		if (!check_path(t, c, path, true)) {
 			return;
@@ -698,8 +697,8 @@ void HEMCPOps::register_materials(HEMCPTools *p_tools) {
 		c->finish(check); });
 
 #ifdef MODULE_VISUAL_SHADER_ENABLED
-	t->_add_group("visual_shader", "Shaders made of nodes, saved in .tres files. Stages: vertex, fragment and light in spatial and canvas_item, start, process, collide, start_custom and process_custom in particles, sky and fog.");
-	t->_add_operation("visual_shader", "node_types", READ, "filter:string limit:integer", "Classes of nodes with their properties and ports.", HE_MCP_OP {
+	p_tools->_add_group("visual_shader", "Shaders made of nodes, saved in .tres files. Stages: vertex, fragment and light in spatial and canvas_item, start, process, collide, start_custom and process_custom in particles, sky and fog.");
+	p_tools->_add_operation("visual_shader", "node_types", READ, "filter:string limit:integer", "Classes of nodes with their properties and ports.", HE_MCP_OP {
 		LocalVector<StringName> classes;
 		ClassDB::get_inheriters_from_class("VisualShaderNode", classes);
 		const String filter = get_string(c, "filter");
@@ -742,7 +741,7 @@ void HEMCPOps::register_materials(HEMCPTools *p_tools) {
 		result["types"] = found;
 		result["total"] = total;
 		c->finish(result); });
-	t->_add_operation("visual_shader", "get", READ, "file:string!", "Nodes, connections, varyings and code of a visual shader.", HE_MCP_OP {
+	p_tools->_add_operation("visual_shader", "get", READ, "file:string!", "Nodes, connections, varyings and code of a visual shader.", HE_MCP_OP {
 		const Ref<VisualShader> shader = load_resource(t, c, get_string(c, "file"), "VisualShader");
 		if (shader.is_null()) {
 			return;
@@ -794,7 +793,7 @@ void HEMCPOps::register_materials(HEMCPTools *p_tools) {
 		result["stages"] = stages;
 		result["code"] = shader->get_code();
 		c->finish(result); });
-	t->_add_operation("visual_shader", "create", EDIT, "save_path:string! type:string edits:objects overwrite:boolean", "Creates a visual shader and applies edits to it, see edit. type: spatial, canvas_item, particles, sky or fog.", HE_MCP_OP {
+	p_tools->_add_operation("visual_shader", "create", EDIT, "save_path:string! type:string edits:objects overwrite:boolean", "Creates a visual shader and applies edits to it, see edit. type: spatial, canvas_item, particles, sky or fog.", HE_MCP_OP {
 		int mode = 0;
 		if (!get_choice(c, "type", get_shader_modes(), mode, 0)) {
 			return;
@@ -810,7 +809,7 @@ void HEMCPOps::register_materials(HEMCPTools *p_tools) {
 			}
 		}
 		editor.save(get_string(c, "save_path"), c->arguments.get("overwrite", false)); });
-	t->_add_operation("visual_shader", "edit", EDIT, "file:string! edits:objects!", "Applies edits in order and saves only if all of them are valid and the shader compiles. Each has \"edit\" and \"stage\": add_node {id, class, position, properties, inputs}, set_node {id, properties, inputs}, move_node {id, position}, replace_node {id, class}, remove_node {id}, connect and disconnect {from, from_port, to, to_port}, add_varying {name, mode, type}, remove_varying {name}. Ports are numbers or names, ids of new nodes can be any text and the last node is \"output\".", HE_MCP_OP {
+	p_tools->_add_operation("visual_shader", "edit", EDIT, "file:string! edits:objects!", "Applies edits in order and saves only if all of them are valid and the shader compiles. Each has \"edit\" and \"stage\": add_node {id, class, position, properties, inputs}, set_node {id, properties, inputs}, move_node {id, position}, replace_node {id, class}, remove_node {id}, connect and disconnect {from, from_port, to, to_port}, add_varying {name, mode, type}, remove_varying {name}. Ports are numbers or names, ids of new nodes can be any text and the last node is \"output\".", HE_MCP_OP {
 		const String path = get_string(c, "file");
 		const Ref<VisualShader> original = load_resource(t, c, path, "VisualShader");
 		if (original.is_null()) {

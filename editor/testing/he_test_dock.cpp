@@ -267,8 +267,8 @@ void HETestDock::_update_summary() {
 bool HETestDock::_filter_item(TreeItem *p_item, const String &p_text) {
 	const bool matches = p_text.is_empty() || String(p_item->get_metadata(0)).containsn(p_text);
 	bool child_matches = false;
-	for (TreeItem *child = p_item->get_first_child(); child; child = child->get_next()) {
-		child_matches = _filter_item(child, p_text) || child_matches;
+	for (TreeItem *item = p_item->get_first_child(); item; item = item->get_next()) {
+		child_matches = _filter_item(item, p_text) || child_matches;
 	}
 	p_item->set_visible(matches || child_matches);
 	return matches || child_matches;
@@ -447,13 +447,13 @@ void HETestDock::_read_report() {
 		return;
 	}
 	file->seek(report_position);
-	const Vector<uint8_t> data = file->get_buffer(file->get_length() - report_position);
+	const Vector<uint8_t> report = file->get_buffer(file->get_length() - report_position);
 	int start = 0;
-	for (int i = 0; i < data.size(); i++) {
-		if (data[i] != '\n') {
+	for (int i = 0; i < report.size(); i++) {
+		if (report[i] != '\n') {
 			continue;
 		}
-		const String line = String::utf8(reinterpret_cast<const char *>(data.ptr()) + start, i - start);
+		const String line = String::utf8(reinterpret_cast<const char *>(report.ptr()) + start, i - start);
 		start = i + 1;
 		const Variant event = JSON::parse_string(line);
 		if (event.get_type() == Variant::DICTIONARY) {

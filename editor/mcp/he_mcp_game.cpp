@@ -71,7 +71,8 @@ Error HEMCPGame::_capture(void *p_user, const String &p_message, const Array &p_
 			self->_reply(request, false, error);
 		}
 	} else if (operation == "type") {
-		for (const char32_t &character : String(arguments.get("text", String())).span()) {
+		const String text = arguments.get("text", String());
+		for (const char32_t &character : text.span()) {
 			self->_type_character(character);
 		}
 		if (bool(arguments.get("submit", false))) {
@@ -106,7 +107,7 @@ Error HEMCPGame::_capture(void *p_user, const String &p_message, const Array &p_
 	} else if (operation == "input_state") {
 		Dictionary result;
 		const Array wanted = arguments.get("actions", Array());
-		for (const StringName &action : InputMap::get_singleton()->get_actions()) {
+		for (const StringName action : InputMap::get_singleton()->get_actions()) {
 			if (wanted.is_empty() ? String(action).begins_with("ui_") : !wanted.has(String(action))) {
 				continue;
 			}

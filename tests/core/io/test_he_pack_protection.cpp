@@ -181,13 +181,15 @@ TEST_CASE("[HEPackProtection] Tampering, wrong keys and swapped files are reject
 	ERR_PRINT_ON;
 }
 
+#ifdef TOOLS_ENABLED
 TEST_CASE("[HEPackProtection] Templates are provisioned without leaving the key or the marker") {
 	CHECK_FALSE(HEPackProtection::is_active());
 	const Vector<uint8_t> key = make_key(7);
 	Vector<uint8_t> image = FileAccess::get_file_as_bytes(OS::get_singleton()->get_executable_path());
 	REQUIRE(image.size() > 0);
 	CHECK(HEPackProtection::identify_template(image.ptr(), image.size()) == HEPackProtection::TEMPLATE_COMPATIBLE);
-	CHECK(HEPackProtection::provision(image.ptrw(), image.size(), key) == 1);
+	// Universal programs have one for each architecture.
+	CHECK(HEPackProtection::provision(image.ptrw(), image.size(), key) >= 1);
 	CHECK(HEPackProtection::identify_template(image.ptr(), image.size()) == HEPackProtection::TEMPLATE_NOT_HE);
 	// The marker is gone, so there is nothing left to provision.
 	CHECK(HEPackProtection::provision(image.ptrw(), image.size(), key) == 0);
@@ -198,7 +200,6 @@ TEST_CASE("[HEPackProtection] Templates are provisioned without leaving the key 
 	CHECK_FALSE(key_found);
 }
 
-#ifdef TOOLS_ENABLED
 // A pack with one file, like the ones of the exporter.
 static void write_pack(const String &p_path, const Vector<uint8_t> &p_key, uint32_t p_file_flags, const String &p_name) {
 	const String part = TestUtils::get_temp_path("he_part.bin");

@@ -852,7 +852,7 @@ void HEMCPTools::_node_get(const Ref<HEMCPCall> &p_call) {
 		}
 	}
 	result["groups"] = groups;
-	Array connections;
+	Array node_connections;
 	List<Object::Connection> connection_list;
 	node->get_all_signal_connections(&connection_list);
 	for (const Object::Connection &connection : connection_list) {
@@ -864,9 +864,9 @@ void HEMCPTools::_node_get(const Ref<HEMCPCall> &p_call) {
 		item["signal"] = String(connection.signal.get_name());
 		item["target"] = String(root->get_path_to(target));
 		item["method"] = String(connection.callable.get_method());
-		connections.push_back(item);
+		node_connections.push_back(item);
 	}
-	result["connections"] = connections;
+	result["connections"] = node_connections;
 	p_call->finish(result);
 }
 
@@ -1711,9 +1711,9 @@ void HEMCPTools::_signal_connect(const Ref<HEMCPCall> &p_call) {
 	undo_redo->create_action(disconnect ? "MCP: Disconnect Signal" : "MCP: Connect Signal", UndoRedo::MERGE_DISABLE, EditorInterface::get_singleton()->get_edited_scene_root());
 	if (disconnect) {
 		uint32_t flags = CONNECT_PERSIST;
-		List<Object::Connection> connections;
-		source->get_signal_connection_list(signal, &connections);
-		for (const Object::Connection &connection : connections) {
+		List<Object::Connection> connection_list;
+		source->get_signal_connection_list(signal, &connection_list);
+		for (const Object::Connection &connection : connection_list) {
 			if (connection.callable == callable) {
 				flags = connection.flags;
 			}

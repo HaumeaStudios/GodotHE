@@ -294,12 +294,11 @@ static bool get_addon_tools(Array &r_tools, const String &p_name, EditorPlugin *
 }
 
 void HEMCPOps::register_project(HEMCPTools *p_tools) {
-	HEMCPTools *t = p_tools;
 	const HEMCPTools::Access READ = HEMCPTools::ACCESS_READ_ONLY;
 	const HEMCPTools::Access EDIT = HEMCPTools::ACCESS_FULL;
 
-	t->_add_group("project", "Autoloads, input actions and main scene. They are saved in project.godot.");
-	t->_add_operation("project", "autoloads", READ, "", "Scripts and scenes that are loaded at the start.", HE_MCP_OP {
+	p_tools->_add_group("project", "Autoloads, input actions and main scene. They are saved in project.godot.");
+	p_tools->_add_operation("project", "autoloads", READ, "", "Scripts and scenes that are loaded at the start.", HE_MCP_OP {
 		Array result;
 		for (const KeyValue<StringName, ProjectSettings::AutoloadInfo> &E : ProjectSettings::get_singleton()->get_autoload_list()) {
 			Dictionary item;
@@ -309,7 +308,7 @@ void HEMCPOps::register_project(HEMCPTools *p_tools) {
 			result.push_back(item);
 		}
 		c->finish(result); });
-	t->_add_operation("project", "autoload_add", EDIT, "name:string! path:string! singleton:boolean", "Loads a script or scene at the start. With \"singleton\", true by default, scripts can use it by its name.", HE_MCP_OP {
+	p_tools->_add_operation("project", "autoload_add", EDIT, "name:string! path:string! singleton:boolean", "Loads a script or scene at the start. With \"singleton\", true by default, scripts can use it by its name.", HE_MCP_OP {
 		const String name = get_string(c, "name");
 		const String path = get_string(c, "path");
 		if (!check_path(t, c, path)) {
@@ -330,7 +329,7 @@ void HEMCPOps::register_project(HEMCPTools *p_tools) {
 		}
 		change_setting(vformat("Add Autoload %s", name), "autoload/" + name, (bool(c->arguments.get("singleton", true)) ? "*" : "") + path);
 		c->finish(vformat("Added %s.", name)); });
-	t->_add_operation("project", "autoload_remove", EDIT, "name:string!", "Stops loading it at the start. The file is kept.", HE_MCP_OP {
+	p_tools->_add_operation("project", "autoload_remove", EDIT, "name:string!", "Stops loading it at the start. The file is kept.", HE_MCP_OP {
 		const String setting = "autoload/" + get_string(c, "name");
 		if (!ProjectSettings::get_singleton()->has_setting(setting)) {
 			c->fail("There is no autoload with that name.");
@@ -338,13 +337,13 @@ void HEMCPOps::register_project(HEMCPTools *p_tools) {
 		}
 		change_setting("Remove Autoload", setting, Variant());
 		c->finish("Removed."); });
-	t->_add_operation("project", "main_scene", EDIT, "path:string!", "Changes the scene the project starts with.", HE_MCP_OP {
+	p_tools->_add_operation("project", "main_scene", EDIT, "path:string!", "Changes the scene the project starts with.", HE_MCP_OP {
 		if (load_resource(t, c, get_string(c, "path"), "PackedScene").is_null()) {
 			return;
 		}
 		change_setting("Set Main Scene", "application/run/main_scene", get_string(c, "path"));
 		c->finish("Main scene changed."); });
-	t->_add_operation("project", "actions", READ, "builtin:boolean", "Input actions and their events, optionally with the ones Godot adds.", HE_MCP_OP {
+	p_tools->_add_operation("project", "actions", READ, "builtin:boolean", "Input actions and their events, optionally with the ones Godot adds.", HE_MCP_OP {
 		List<PropertyInfo> properties;
 		ProjectSettings::get_singleton()->get_property_list(&properties);
 		Array result;
@@ -357,7 +356,7 @@ void HEMCPOps::register_project(HEMCPTools *p_tools) {
 			}
 		}
 		c->finish(result); });
-	t->_add_operation("project", "action_add", EDIT, "name:string! deadzone:number", "Creates an input action, or changes its dead zone when it exists.", HE_MCP_OP {
+	p_tools->_add_operation("project", "action_add", EDIT, "name:string! deadzone:number", "Creates an input action, or changes its dead zone when it exists.", HE_MCP_OP {
 		const String name = get_string(c, "name");
 		Dictionary action;
 		if (!find_action(c, name, action)) {
@@ -371,7 +370,7 @@ void HEMCPOps::register_project(HEMCPTools *p_tools) {
 		action["deadzone"] = deadzone;
 		change_setting(vformat("Add Action %s", name), "input/" + name, action);
 		c->finish(describe_action(name, action)); });
-	t->_add_operation("project", "action_remove", EDIT, "name:string!", "Removes an input action.", HE_MCP_OP {
+	p_tools->_add_operation("project", "action_remove", EDIT, "name:string!", "Removes an input action.", HE_MCP_OP {
 		const String setting = "input/" + get_string(c, "name");
 		if (!ProjectSettings::get_singleton()->has_setting(setting)) {
 			c->fail("There is no action with that name.");
@@ -383,7 +382,7 @@ void HEMCPOps::register_project(HEMCPTools *p_tools) {
 		}
 		change_setting("Remove Action", setting, Variant());
 		c->finish("Removed."); });
-	t->_add_operation("project", "action_bind", EDIT, "name:string! key:string mouse_button:integer joy_button:integer joy_axis:integer axis_value:number ctrl:boolean shift:boolean alt:boolean meta:boolean unbind:boolean", "Adds an event to an action, creating the action if needed, or takes it away with \"unbind\". Give one of: key such as Space or A, by its physical position, mouse_button (1 left, 2 right, 3 middle), joy_button, or joy_axis with axis_value -1 or 1.", HE_MCP_OP {
+	p_tools->_add_operation("project", "action_bind", EDIT, "name:string! key:string mouse_button:integer joy_button:integer joy_axis:integer axis_value:number ctrl:boolean shift:boolean alt:boolean meta:boolean unbind:boolean", "Adds an event to an action, creating the action if needed, or takes it away with \"unbind\". Give one of: key such as Space or A, by its physical position, mouse_button (1 left, 2 right, 3 middle), joy_button, or joy_axis with axis_value -1 or 1.", HE_MCP_OP {
 		const String name = get_string(c, "name");
 		Dictionary action;
 		if (!find_action(c, name, action)) {
@@ -464,8 +463,8 @@ void HEMCPOps::register_project(HEMCPTools *p_tools) {
 		}
 		c->finish(describe_action(name, action)); });
 
-	t->_add_group("file", "Project files beyond reading and writing text.");
-	t->_add_operation("file", "find", READ, "class:string name:string folder:string limit:integer", "Files that hold a class of resource or its subclasses, such as Texture2D, or whose name contains a text.", HE_MCP_OP {
+	p_tools->_add_group("file", "Project files beyond reading and writing text.");
+	p_tools->_add_operation("file", "find", READ, "class:string name:string folder:string limit:integer", "Files that hold a class of resource or its subclasses, such as Texture2D, or whose name contains a text.", HE_MCP_OP {
 		Vector<Pair<String, EditorFileSystemDirectory *>> files;
 		Vector<int> indices;
 		collect_infos(EditorFileSystem::get_singleton()->get_filesystem(), files, indices);
@@ -494,11 +493,11 @@ void HEMCPOps::register_project(HEMCPTools *p_tools) {
 		result["files"] = found;
 		result["total"] = total;
 		c->finish(result); });
-	t->_add_operation("file", "users", READ, "path:string!", "Files that use another one.", HE_MCP_OP {
+	p_tools->_add_operation("file", "users", READ, "path:string!", "Files that use another one.", HE_MCP_OP {
 		HashMap<String, String> paths;
 		paths[get_string(c, "path")] = String();
 		c->finish(find_owners(paths)); });
-	t->_add_operation("file", "move", EDIT, "path:string! new_path:string!", "Moves or renames a file or folder and updates the scenes, resources and settings that use it. Reports the scripts that mention the old path, which are not changed. Can't be undone.", HE_MCP_OP {
+	p_tools->_add_operation("file", "move", EDIT, "path:string! new_path:string!", "Moves or renames a file or folder and updates the scenes, resources and settings that use it. Reports the scripts that mention the old path, which are not changed. Can't be undone.", HE_MCP_OP {
 		const String path = get_string(c, "path").rstrip("/");
 		const String new_path = get_string(c, "new_path").rstrip("/");
 		if (!check_path(t, c, path, true) || !check_path(t, c, new_path, true)) {
@@ -633,7 +632,7 @@ void HEMCPOps::register_project(HEMCPTools *p_tools) {
 			result["not_updated"] = failed;
 		}
 		c->finish(result); });
-	t->_add_operation("file", "remove", EDIT, "path:string! force:boolean", "Moves a file or folder to the trash of the system. When something uses it, it needs \"force\".", HE_MCP_OP {
+	p_tools->_add_operation("file", "remove", EDIT, "path:string! force:boolean", "Moves a file or folder to the trash of the system. When something uses it, it needs \"force\".", HE_MCP_OP {
 		const String path = get_string(c, "path").rstrip("/");
 		if (!check_path(t, c, path, true)) {
 			return;
@@ -675,7 +674,7 @@ void HEMCPOps::register_project(HEMCPTools *p_tools) {
 		EditorFileSystem::get_singleton()->update_files(to_update);
 		EditorFileSystem::get_singleton()->scan_changes();
 		c->finish(vformat("%d files moved to the trash.", int(paths.size()))); });
-	t->_add_operation("file", "scan", EDIT, "", "Looks for files that changed outside the editor, imports them and updates the project classes.", HE_MCP_OP {
+	p_tools->_add_operation("file", "scan", EDIT, "", "Looks for files that changed outside the editor, imports them and updates the project classes.", HE_MCP_OP {
 		EditorFileSystem::get_singleton()->scan();
 		c->wait(120000); }, HE_MCP_OP {
 		EditorFileSystem *files = EditorFileSystem::get_singleton();
@@ -685,7 +684,7 @@ void HEMCPOps::register_project(HEMCPTools *p_tools) {
 		} else if (++c->stage > 10) {
 			c->finish("The project files are up to date.");
 		} });
-	t->_add_operation("file", "reimport", EDIT, "paths:array!", "Imports files again, such as textures, models and sounds.", HE_MCP_OP {
+	p_tools->_add_operation("file", "reimport", EDIT, "paths:array!", "Imports files again, such as textures, models and sounds.", HE_MCP_OP {
 		Vector<String> files;
 		Array skipped;
 		for (const Variant &path : Array(c->arguments["paths"])) {
@@ -712,7 +711,7 @@ void HEMCPOps::register_project(HEMCPTools *p_tools) {
 		result["failed"] = broken;
 		result["not_imported_files"] = skipped;
 		c->finish(result); });
-	t->_add_operation("file", "import_get", READ, "path:string!", "Importer and import options of a file.", HE_MCP_OP {
+	p_tools->_add_operation("file", "import_get", READ, "path:string!", "Importer and import options of a file.", HE_MCP_OP {
 		const String path = get_string(c, "path");
 		Ref<ConfigFile> config;
 		config.instantiate();
@@ -735,7 +734,7 @@ void HEMCPOps::register_project(HEMCPTools *p_tools) {
 		result["valid"] = ResourceLoader::is_import_valid(path);
 		result["options"] = options;
 		c->finish(result); });
-	t->_add_operation("file", "import_set", EDIT, "path:string! options:object!", "Changes import options of a file and imports it again. Can't be undone.", HE_MCP_OP {
+	p_tools->_add_operation("file", "import_set", EDIT, "path:string! options:object!", "Changes import options of a file and imports it again. Can't be undone.", HE_MCP_OP {
 		const String path = get_string(c, "path");
 		Ref<ConfigFile> config;
 		config.instantiate();
@@ -769,8 +768,8 @@ void HEMCPOps::register_project(HEMCPTools *p_tools) {
 		}
 		c->finish("Imported again."); });
 
-	t->_add_group("editor", "The editor itself.");
-	t->_add_operation("editor", "select", EDIT, "paths:array!", "Selects nodes of the open scene.", HE_MCP_OP {
+	p_tools->_add_group("editor", "The editor itself.");
+	p_tools->_add_operation("editor", "select", EDIT, "paths:array!", "Selects nodes of the open scene.", HE_MCP_OP {
 		Vector<Node *> nodes;
 		for (const Variant &path : Array(c->arguments["paths"])) {
 			c->arguments["path"] = path;
@@ -786,7 +785,7 @@ void HEMCPOps::register_project(HEMCPTools *p_tools) {
 			selection->add_node(node);
 		}
 		c->finish(vformat("%d nodes selected.", int(nodes.size()))); });
-	t->_add_operation("editor", "monitors", READ, "names:array", "Performance of the editor: frames per second, memory, draw calls and more. For the game use game.status.", HE_MCP_OP {
+	p_tools->_add_operation("editor", "monitors", READ, "names:array", "Performance of the editor: frames per second, memory, draw calls and more. For the game use game.status.", HE_MCP_OP {
 		const Performance *performance = Performance::get_singleton();
 		const Array names = c->arguments.get("names", Array());
 		Dictionary result;
@@ -797,13 +796,13 @@ void HEMCPOps::register_project(HEMCPTools *p_tools) {
 			}
 		}
 		c->finish(result); });
-	t->_add_operation("editor", "view_3d", READ, "", "What the 3D editor shows: grid, gizmos, snapping and cameras.", HE_MCP_OP { c->finish(to_json(Node3DEditor::get_singleton()->get_state())); });
-	t->_add_operation("editor", "clear_logs", EDIT, "", "Clears the output panel and the logs of these tools.", HE_MCP_OP {
+	p_tools->_add_operation("editor", "view_3d", READ, "", "What the 3D editor shows: grid, gizmos, snapping and cameras.", HE_MCP_OP { c->finish(to_json(Node3DEditor::get_singleton()->get_state())); });
+	p_tools->_add_operation("editor", "clear_logs", EDIT, "", "Clears the output panel and the logs of these tools.", HE_MCP_OP {
 		const int count = t->logs.size();
 		t->logs.clear();
 		EditorNode::get_log()->clear();
 		c->finish(vformat("%d entries cleared.", count)); });
-	t->_add_operation("editor", "quit", EDIT, "discard:boolean", "Closes the editor. With unsaved scenes or scripts it needs \"discard\".", HE_MCP_OP {
+	p_tools->_add_operation("editor", "quit", EDIT, "discard:boolean", "Closes the editor. With unsaved scenes or scripts it needs \"discard\".", HE_MCP_OP {
 		if (!bool(c->arguments.get("discard", false))) {
 			if (!EditorInterface::get_singleton()->get_unsaved_scenes().is_empty()) {
 				c->fail("There are unsaved scenes. Save them or use \"discard\".");
@@ -819,8 +818,8 @@ void HEMCPOps::register_project(HEMCPTools *p_tools) {
 		// After the answer is sent.
 		SceneTree::get_singleton()->create_timer(0.5)->connect("timeout", callable_mp(SceneTree::get_singleton(), &SceneTree::quit).bind(0)); });
 
-	t->_add_group("tests", "Tests of the project: files named test_*.gd or *_test.gd with functions named test_*.");
-	t->_add_operation("tests", "run", EDIT, "targets:array filter:string timeout:integer", "Runs the tests in another process and returns the failures. targets: files or folders. timeout: seconds for all of them, 300 by default.", HE_MCP_OP {
+	p_tools->_add_group("tests", "Tests of the project: files named test_*.gd or *_test.gd with functions named test_*.");
+	p_tools->_add_operation("tests", "run", EDIT, "targets:array filter:string timeout:integer", "Runs the tests in another process and returns the failures. targets: files or folders. timeout: seconds for all of them, 300 by default.", HE_MCP_OP {
 		const String report = get_tests_report();
 		DirAccess::make_dir_recursive_absolute(report.get_base_dir());
 		if (FileAccess::exists(report)) {
@@ -853,15 +852,15 @@ void HEMCPOps::register_project(HEMCPTools *p_tools) {
 			return;
 		}
 		finish_tests(c, false); });
-	t->_add_operation("tests", "results", READ, "all:boolean", "Results of the last run, all of them or only the failures.", HE_MCP_OP { finish_tests(c, c->arguments.get("all", false)); });
+	p_tools->_add_operation("tests", "results", READ, "all:boolean", "Results of the last run, all of them or only the failures.", HE_MCP_OP { finish_tests(c, c->arguments.get("all", false)); });
 
-	t->_add_group("addon", "Tools that the editor plugins of the project offer. A plugin offers them with the methods _get_mcp_tools(), that returns a list of {name, description, parameters}, and _call_mcp_tool(name, arguments).");
-	t->_add_operation("addon", "list", READ, "", "Tools of the plugins.", HE_MCP_OP {
+	p_tools->_add_group("addon", "Tools that the editor plugins of the project offer. A plugin offers them with the methods _get_mcp_tools(), that returns a list of {name, description, parameters}, and _call_mcp_tool(name, arguments).");
+	p_tools->_add_operation("addon", "list", READ, "", "Tools of the plugins.", HE_MCP_OP {
 		Array tools;
 		EditorPlugin *plugin = nullptr;
 		get_addon_tools(tools, String(), plugin);
 		c->finish(to_json(tools)); });
-	t->_add_operation("addon", "call", EDIT, "name:string! arguments:object", "Uses a tool of a plugin.", HE_MCP_OP {
+	p_tools->_add_operation("addon", "call", EDIT, "name:string! arguments:object", "Uses a tool of a plugin.", HE_MCP_OP {
 		Array tools;
 		EditorPlugin *plugin = nullptr;
 		const String name = get_string(c, "name");

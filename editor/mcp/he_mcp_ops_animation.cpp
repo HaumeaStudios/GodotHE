@@ -652,12 +652,11 @@ void HEMCPOps::stop_previews(HEMCPTools *p_tools) {
 }
 
 void HEMCPOps::register_animation(HEMCPTools *p_tools) {
-	HEMCPTools *t = p_tools;
 	const HEMCPTools::Access READ = HEMCPTools::ACCESS_READ_ONLY;
 	const HEMCPTools::Access EDIT = HEMCPTools::ACCESS_FULL;
 
-	t->_add_group("animation", "Clips of an AnimationPlayer, given with \"path\". Clips are named clip, or library/clip. Targets are paths from the root of the scene.");
-	t->_add_operation("animation", "list", READ, "path:string!", "Libraries and clips of a player.", HE_MCP_OP {
+	p_tools->_add_group("animation", "Clips of an AnimationPlayer, given with \"path\". Clips are named clip, or library/clip. Targets are paths from the root of the scene.");
+	p_tools->_add_operation("animation", "list", READ, "path:string!", "Libraries and clips of a player.", HE_MCP_OP {
 		AnimationMixer *mixer = get_mixer(t, c, false);
 		if (!mixer) {
 			return;
@@ -685,13 +684,13 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 			result["autoplay"] = String(player->get_autoplay());
 		}
 		c->finish(result); });
-	t->_add_operation("animation", "get", READ, "path:string! clip:string!", "Tracks and keys of a clip.", HE_MCP_OP {
+	p_tools->_add_operation("animation", "get", READ, "path:string! clip:string!", "Tracks and keys of a clip.", HE_MCP_OP {
 		AnimationMixer *mixer = get_mixer(t, c, false);
 		const Ref<Animation> animation = mixer ? get_clip(c, mixer) : Ref<Animation>();
 		if (animation.is_valid()) {
 			c->finish(describe_clip(animation, true));
 		} });
-	t->_add_operation("animation", "create", EDIT, "path:string! clip:string! length:number loop:string tracks:objects tweens:objects overwrite:boolean", "Creates a clip, with its tracks as in track_add, or with tweens {target, property, from, to, duration, delay, ease}. loop: none, linear or pingpong.", HE_MCP_OP {
+	p_tools->_add_operation("animation", "create", EDIT, "path:string! clip:string! length:number loop:string tracks:objects tweens:objects overwrite:boolean", "Creates a clip, with its tracks as in track_add, or with tweens {target, property, from, to, duration, delay, ease}. loop: none, linear or pingpong.", HE_MCP_OP {
 		AnimationMixer *mixer = get_mixer(t, c);
 		int loop = 0;
 		if (!mixer || !get_choice(c, "loop", get_loop_modes(), loop, 0)) {
@@ -720,7 +719,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		animation->set_length(length);
 		animation->set_loop_mode(Animation::LoopMode(loop));
 		store_clip(c, mixer, animation); });
-	t->_add_operation("animation", "track_add", EDIT, "path:string! clip:string! target:string! property:string kind:string keys:objects! interpolation:string update:string", "Adds a track to a clip. kind: value by default, bezier, method, audio, position_3d, rotation_3d in degrees, scale_3d, blend_shape or animation. Keys have a time and: value and ease; value, in and out for bezier; method and arguments; stream, start_offset and end_offset for audio; clip for animation. Properties can be nested, such as material_override:albedo_color.", HE_MCP_OP {
+	p_tools->_add_operation("animation", "track_add", EDIT, "path:string! clip:string! target:string! property:string kind:string keys:objects! interpolation:string update:string", "Adds a track to a clip. kind: value by default, bezier, method, audio, position_3d, rotation_3d in degrees, scale_3d, blend_shape or animation. Keys have a time and: value and ease; value, in and out for bezier; method and arguments; stream, start_offset and end_offset for audio; clip for animation. Properties can be nested, such as material_override:albedo_color.", HE_MCP_OP {
 		AnimationMixer *mixer = get_mixer(t, c);
 		const Ref<Animation> animation = mixer ? get_clip(c, mixer) : Ref<Animation>();
 		if (animation.is_null() || !is_changeable(c, animation)) {
@@ -737,7 +736,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		change_resource(undo_redo, animation, changed);
 		undo_redo->commit_action();
 		c->finish(describe_clip(animation, true)); });
-	t->_add_operation("animation", "track_remove", EDIT, "path:string! clip:string! index:integer!", "Removes a track of a clip.", HE_MCP_OP {
+	p_tools->_add_operation("animation", "track_remove", EDIT, "path:string! clip:string! index:integer!", "Removes a track of a clip.", HE_MCP_OP {
 		AnimationMixer *mixer = get_mixer(t, c);
 		const Ref<Animation> animation = mixer ? get_clip(c, mixer) : Ref<Animation>();
 		const int index = c->arguments["index"];
@@ -754,7 +753,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		change_resource(undo_redo, animation, changed);
 		undo_redo->commit_action();
 		c->finish(describe_clip(animation, true)); });
-	t->_add_operation("animation", "set", EDIT, "path:string! clip:string! length:number loop:string", "Changes the length and the loop of a clip.", HE_MCP_OP {
+	p_tools->_add_operation("animation", "set", EDIT, "path:string! clip:string! length:number loop:string", "Changes the length and the loop of a clip.", HE_MCP_OP {
 		AnimationMixer *mixer = get_mixer(t, c);
 		const Ref<Animation> animation = mixer ? get_clip(c, mixer) : Ref<Animation>();
 		int loop = 0;
@@ -765,7 +764,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		add_changes(undo_redo, animation.ptr(), { { "length", MAX(0.001, double(c->arguments.get("length", animation->get_length()))) }, { "loop_mode", loop } });
 		undo_redo->commit_action();
 		c->finish(describe_clip(animation, false)); });
-	t->_add_operation("animation", "delete", EDIT, "path:string! clip:string!", "Removes a clip.", HE_MCP_OP {
+	p_tools->_add_operation("animation", "delete", EDIT, "path:string! clip:string!", "Removes a clip.", HE_MCP_OP {
 		AnimationMixer *mixer = get_mixer(t, c);
 		const Ref<Animation> animation = mixer ? get_clip(c, mixer) : Ref<Animation>();
 		if (animation.is_null()) {
@@ -787,7 +786,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		}
 		undo_redo->commit_action();
 		c->finish("Clip removed."); });
-	t->_add_operation("animation", "validate", READ, "path:string! clip:string!", "Tracks of a clip whose node, property or method doesn't exist.", HE_MCP_OP {
+	p_tools->_add_operation("animation", "validate", READ, "path:string! clip:string!", "Tracks of a clip whose node, property or method doesn't exist.", HE_MCP_OP {
 		AnimationMixer *mixer = get_mixer(t, c, false);
 		const Ref<Animation> animation = mixer ? get_clip(c, mixer) : Ref<Animation>();
 		if (animation.is_null()) {
@@ -828,7 +827,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		result["valid"] = problems.is_empty();
 		result["problems"] = problems;
 		c->finish(result); });
-	t->_add_operation("animation", "preset", EDIT, "path:string! preset:string! target:string! clip:string mode:string direction:string distance:number duration:number intensity:number frequency:number seed:integer from:number to:number overwrite:boolean", "Creates a ready clip: fade and slide with mode in or out, slide with a direction (left, right, up, down) and a distance, shake with intensity, frequency and seed, or pulse with the scales from and to.", HE_MCP_OP {
+	p_tools->_add_operation("animation", "preset", EDIT, "path:string! preset:string! target:string! clip:string mode:string direction:string distance:number duration:number intensity:number frequency:number seed:integer from:number to:number overwrite:boolean", "Creates a ready clip: fade and slide with mode in or out, slide with a direction (left, right, up, down) and a distance, shake with intensity, frequency and seed, or pulse with the scales from and to.", HE_MCP_OP {
 		AnimationMixer *mixer = get_mixer(t, c);
 		int preset = 0;
 		int mode = 0;
@@ -900,7 +899,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		if (make_track(t, c, mixer, animation, track)) {
 			store_clip(c, mixer, animation);
 		} });
-	t->_add_operation("animation", "autoplay", EDIT, "path:string! clip:string", "Clip that plays when the scene starts, or none.", HE_MCP_OP {
+	p_tools->_add_operation("animation", "autoplay", EDIT, "path:string! clip:string", "Clip that plays when the scene starts, or none.", HE_MCP_OP {
 		AnimationPlayer *player = Object::cast_to<AnimationPlayer>(get_node(t, c, "path", "AnimationPlayer"));
 		const String clip = get_string(c, "clip");
 		if (!player || (!clip.is_empty() && get_clip(c, player).is_null())) {
@@ -911,7 +910,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		undo_redo->add_undo_method(player, "set_autoplay", player->get_autoplay());
 		undo_redo->commit_action();
 		c->finish(clip.is_empty() ? String("Nothing plays at the start.") : vformat("\"%s\" plays at the start.", clip)); });
-	t->_add_operation("animation", "play", EDIT, "path:string! clip:string!", "Plays a clip in the editor. Use stop to put the scene back.", HE_MCP_OP {
+	p_tools->_add_operation("animation", "play", EDIT, "path:string! clip:string!", "Plays a clip in the editor. Use stop to put the scene back.", HE_MCP_OP {
 		AnimationPlayer *player = Object::cast_to<AnimationPlayer>(get_node(t, c, "path", "AnimationPlayer"));
 		if (!player || get_clip(c, player).is_null()) {
 			return;
@@ -920,7 +919,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		start_preview(t, player, get_clip(c, player));
 		player->play(get_string(c, "clip"));
 		c->finish("Playing."); });
-	t->_add_operation("animation", "stop", EDIT, "path:string!", "Stops the clip that plays in the editor.", HE_MCP_OP {
+	p_tools->_add_operation("animation", "stop", EDIT, "path:string!", "Stops the clip that plays in the editor.", HE_MCP_OP {
 		AnimationPlayer *player = Object::cast_to<AnimationPlayer>(get_node(t, c, "path", "AnimationPlayer"));
 		if (!player) {
 			return;
@@ -928,7 +927,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		player->stop();
 		stop_preview(t, player->get_instance_id());
 		c->finish("Stopped."); });
-	t->_add_operation("animation", "library_add", EDIT, "path:string! file:string! name:string", "Adds a saved AnimationLibrary to a player, as the default one without a name.", HE_MCP_OP {
+	p_tools->_add_operation("animation", "library_add", EDIT, "path:string! file:string! name:string", "Adds a saved AnimationLibrary to a player, as the default one without a name.", HE_MCP_OP {
 		AnimationMixer *mixer = get_mixer(t, c);
 		const Ref<AnimationLibrary> library = mixer ? load_resource(t, c, get_string(c, "file"), "AnimationLibrary") : Ref<Resource>();
 		const String name = get_string(c, "name");
@@ -944,7 +943,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		undo_redo->add_undo_method(mixer, "remove_animation_library", name);
 		undo_redo->commit_action();
 		c->finish("Library added."); });
-	t->_add_operation("animation", "library_remove", EDIT, "path:string! name:string", "Takes a library out of a player.", HE_MCP_OP {
+	p_tools->_add_operation("animation", "library_remove", EDIT, "path:string! name:string", "Takes a library out of a player.", HE_MCP_OP {
 		AnimationMixer *mixer = get_mixer(t, c);
 		const String name = get_string(c, "name");
 		if (!mixer) {
@@ -960,8 +959,8 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		undo_redo->commit_action();
 		c->finish("Library removed."); });
 
-	t->_add_group("animation_tree", "Graphs of an AnimationTree, given with \"path\". \"graph\" selects a graph inside the first one, such as Locomotion/Run. Parameters are changed with node_set, such as parameters/Blend/blend_amount.");
-	t->_add_operation("animation_tree", "create", EDIT, "player:string! type:string parent:string name:string", "Adds an inactive AnimationTree for a player. type: state_machine, blend_tree, blend_space_1d or blend_space_2d.", HE_MCP_OP {
+	p_tools->_add_group("animation_tree", "Graphs of an AnimationTree, given with \"path\". \"graph\" selects a graph inside the first one, such as Locomotion/Run. Parameters are changed with node_set, such as parameters/Blend/blend_amount.");
+	p_tools->_add_operation("animation_tree", "create", EDIT, "player:string! type:string parent:string name:string", "Adds an inactive AnimationTree for a player. type: state_machine, blend_tree, blend_space_1d or blend_space_2d.", HE_MCP_OP {
 		if (!c->arguments.has("parent")) {
 			c->arguments["parent"] = ".";
 		}
@@ -982,7 +981,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		undo_redo->commit_action();
 		tree->set_animation_player(tree->get_path_to(player));
 		finish_node(t, c, tree); });
-	t->_add_operation("animation_tree", "get", READ, "path:string! graph:string depth:integer", "Nodes, connections, points and transitions of a graph, and the parameters of the tree.", HE_MCP_OP {
+	p_tools->_add_operation("animation_tree", "get", READ, "path:string! graph:string depth:integer", "Nodes, connections, points and transitions of a graph, and the parameters of the tree.", HE_MCP_OP {
 		AnimationTree *tree = get_tree(t, c, false);
 		const Ref<AnimationRootNode> graph = tree ? get_graph(c, tree) : Ref<AnimationRootNode>();
 		if (graph.is_null()) {
@@ -1000,7 +999,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		result["parameters"] = parameters;
 		result["active"] = tree->is_active();
 		c->finish(result); });
-	t->_add_operation("animation_tree", "node_add", EDIT, "path:string! graph:string name:string! class:string clip:string properties:object position:any", "Adds a node to a state machine or a blend tree. class: Animation by default, BlendTree, StateMachine, BlendSpace1D, Blend2, OneShot, TimeScale, Transition and others.", HE_MCP_OP {
+	p_tools->_add_operation("animation_tree", "node_add", EDIT, "path:string! graph:string name:string! class:string clip:string properties:object position:any", "Adds a node to a state machine or a blend tree. class: Animation by default, BlendTree, StateMachine, BlendSpace1D, Blend2, OneShot, TimeScale, Transition and others.", HE_MCP_OP {
 		AnimationTree *tree = get_tree(t, c);
 		const Ref<AnimationRootNode> graph = tree ? get_graph(c, tree) : Ref<AnimationRootNode>();
 		const String name = get_string(c, "name");
@@ -1033,7 +1032,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		undo_redo->add_undo_method(graph.ptr(), "remove_node", name);
 		undo_redo->commit_action();
 		c->finish(describe_graph(graph, 1)); });
-	t->_add_operation("animation_tree", "node_remove", EDIT, "path:string! graph:string name:string!", "Removes a node and its connections.", HE_MCP_OP {
+	p_tools->_add_operation("animation_tree", "node_remove", EDIT, "path:string! graph:string name:string!", "Removes a node and its connections.", HE_MCP_OP {
 		AnimationTree *tree = get_tree(t, c);
 		const Ref<AnimationRootNode> graph = tree ? get_graph(c, tree) : Ref<AnimationRootNode>();
 		const StringName name = get_string(c, "name");
@@ -1066,7 +1065,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		}
 		undo_redo->commit_action();
 		c->finish(describe_graph(graph, 1)); });
-	t->_add_operation("animation_tree", "node_set", EDIT, "path:string! graph:string! properties:object!", "Changes properties of the node or point that \"graph\" selects, such as animation, fadein_time or min_space.", HE_MCP_OP {
+	p_tools->_add_operation("animation_tree", "node_set", EDIT, "path:string! graph:string! properties:object!", "Changes properties of the node or point that \"graph\" selects, such as animation, fadein_time or min_space.", HE_MCP_OP {
 		AnimationTree *tree = get_tree(t, c);
 		if (!tree) {
 			return;
@@ -1100,7 +1099,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		if (is_changeable(c, node) && check_input_count(c, c->arguments["properties"]) && change(t, c, node.ptr(), c->arguments["properties"], "Change Animation Node")) {
 			c->finish(describe_graph(node, 1));
 		} });
-	t->_add_operation("animation_tree", "connect", EDIT, "path:string! graph:string from:string! to:string! input:integer", "Connects a node to an input of another one in a blend tree. The last node is \"output\".", HE_MCP_OP {
+	p_tools->_add_operation("animation_tree", "connect", EDIT, "path:string! graph:string from:string! to:string! input:integer", "Connects a node to an input of another one in a blend tree. The last node is \"output\".", HE_MCP_OP {
 		const Ref<AnimationNodeBlendTree> graph = get_graph_as<AnimationNodeBlendTree>(t, c);
 		if (graph.is_null()) {
 			return;
@@ -1119,7 +1118,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		undo_redo->add_undo_method(graph.ptr(), "disconnect_node", to, input);
 		undo_redo->commit_action();
 		c->finish(describe_graph(graph, 1)); });
-	t->_add_operation("animation_tree", "disconnect", EDIT, "path:string! graph:string to:string! input:integer", "Disconnects an input in a blend tree.", HE_MCP_OP {
+	p_tools->_add_operation("animation_tree", "disconnect", EDIT, "path:string! graph:string to:string! input:integer", "Disconnects an input in a blend tree.", HE_MCP_OP {
 		const Ref<AnimationNodeBlendTree> graph = get_graph_as<AnimationNodeBlendTree>(t, c);
 		if (graph.is_null()) {
 			return;
@@ -1138,7 +1137,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 			}
 		}
 		c->fail("That input is not connected."); });
-	t->_add_operation("animation_tree", "point_add", EDIT, "path:string! graph:string name:string! position:any! class:string clip:string properties:object", "Adds a point to a blend space. position: a number in 1D, {x, y} in 2D.", HE_MCP_OP {
+	p_tools->_add_operation("animation_tree", "point_add", EDIT, "path:string! graph:string name:string! position:any! class:string clip:string properties:object", "Adds a point to a blend space. position: a number in 1D, {x, y} in 2D.", HE_MCP_OP {
 		AnimationTree *tree = get_tree(t, c);
 		const Ref<AnimationRootNode> graph = tree ? get_graph(c, tree) : Ref<AnimationRootNode>();
 		const String name = get_string(c, "name");
@@ -1171,7 +1170,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		undo_redo->add_undo_method(graph.ptr(), "remove_blend_point", graph->call("get_blend_point_count"));
 		undo_redo->commit_action();
 		c->finish(describe_graph(graph, 1)); });
-	t->_add_operation("animation_tree", "point_move", EDIT, "path:string! graph:string name:string! position:any!", "Moves a point of a blend space.", HE_MCP_OP {
+	p_tools->_add_operation("animation_tree", "point_move", EDIT, "path:string! graph:string name:string! position:any!", "Moves a point of a blend space.", HE_MCP_OP {
 		AnimationTree *tree = get_tree(t, c);
 		const Ref<AnimationRootNode> graph = tree ? get_graph(c, tree) : Ref<AnimationRootNode>();
 		if (graph.is_null() || !is_changeable(c, graph)) {
@@ -1191,7 +1190,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		undo_redo->add_undo_method(graph.ptr(), "set_blend_point_position", point, graph->call("get_blend_point_position", point));
 		undo_redo->commit_action();
 		c->finish(describe_graph(graph, 1)); });
-	t->_add_operation("animation_tree", "point_remove", EDIT, "path:string! graph:string name:string!", "Removes a point of a blend space.", HE_MCP_OP {
+	p_tools->_add_operation("animation_tree", "point_remove", EDIT, "path:string! graph:string name:string!", "Removes a point of a blend space.", HE_MCP_OP {
 		AnimationTree *tree = get_tree(t, c);
 		const Ref<AnimationRootNode> graph = tree ? get_graph(c, tree) : Ref<AnimationRootNode>();
 		if (graph.is_null() || !is_changeable(c, graph)) {
@@ -1210,7 +1209,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		}
 		undo_redo->commit_action();
 		c->finish(describe_graph(graph, 1)); });
-	t->_add_operation("animation_tree", "transition_add", EDIT, "path:string! graph:string from:string! to:string! properties:object", "Adds a transition between states. The first and last states are Start and End. Properties: xfade_time, switch_mode, advance_mode, advance_condition, advance_expression.", HE_MCP_OP {
+	p_tools->_add_operation("animation_tree", "transition_add", EDIT, "path:string! graph:string from:string! to:string! properties:object", "Adds a transition between states. The first and last states are Start and End. Properties: xfade_time, switch_mode, advance_mode, advance_condition, advance_expression.", HE_MCP_OP {
 		const Ref<AnimationNodeStateMachine> machine = get_graph_as<AnimationNodeStateMachine>(t, c);
 		const String from = get_string(c, "from");
 		const String to = get_string(c, "to");
@@ -1231,13 +1230,13 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		undo_redo->add_undo_method(machine.ptr(), "remove_transition", from, to);
 		undo_redo->commit_action();
 		c->finish(describe_graph(machine, 1)); });
-	t->_add_operation("animation_tree", "transition_set", EDIT, "path:string! graph:string from:string! to:string! properties:object!", "Changes a transition.", HE_MCP_OP {
+	p_tools->_add_operation("animation_tree", "transition_set", EDIT, "path:string! graph:string from:string! to:string! properties:object!", "Changes a transition.", HE_MCP_OP {
 		const Ref<AnimationNodeStateMachine> machine = get_graph_as<AnimationNodeStateMachine>(t, c);
 		const int index = machine.is_valid() ? find_transition(c, machine) : -1;
 		if (index >= 0 && change(t, c, machine->get_transition(index).ptr(), c->arguments["properties"], "Change Transition")) {
 			c->finish(describe_graph(machine, 1));
 		} });
-	t->_add_operation("animation_tree", "transition_remove", EDIT, "path:string! graph:string from:string! to:string!", "Removes a transition.", HE_MCP_OP {
+	p_tools->_add_operation("animation_tree", "transition_remove", EDIT, "path:string! graph:string from:string! to:string!", "Removes a transition.", HE_MCP_OP {
 		const Ref<AnimationNodeStateMachine> machine = get_graph_as<AnimationNodeStateMachine>(t, c);
 		const int index = machine.is_valid() ? find_transition(c, machine) : -1;
 		if (index < 0) {
@@ -1251,8 +1250,8 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		undo_redo->commit_action();
 		c->finish(describe_graph(machine, 1)); });
 
-	t->_add_group("audio", "Sound buses, effects and previews. AudioStreamPlayer nodes are added and changed with node_add and node_set.");
-	t->_add_operation("audio", "streams", READ, "folder:string", "Sounds of the project with their length in seconds.", HE_MCP_OP {
+	p_tools->_add_group("audio", "Sound buses, effects and previews. AudioStreamPlayer nodes are added and changed with node_add and node_set.");
+	p_tools->_add_operation("audio", "streams", READ, "folder:string", "Sounds of the project with their length in seconds.", HE_MCP_OP {
 		Array streams;
 		Vector<EditorFileSystemDirectory *> pending = { EditorFileSystem::get_singleton()->get_filesystem() };
 		const String folder = get_string(c, "folder", "res://");
@@ -1277,7 +1276,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 			}
 		}
 		c->finish(streams); });
-	t->_add_operation("audio", "play", EDIT, "path:string! from:number", "Plays an AudioStreamPlayer in the editor.", HE_MCP_OP {
+	p_tools->_add_operation("audio", "play", EDIT, "path:string! from:number", "Plays an AudioStreamPlayer in the editor.", HE_MCP_OP {
 		Node *player = get_node(t, c, "path", StringName(), false);
 		if (!player) {
 			return;
@@ -1288,7 +1287,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		}
 		player->call("play", c->arguments.get("from", 0.0));
 		c->finish("Playing."); });
-	t->_add_operation("audio", "stop", EDIT, "path:string!", "Stops an AudioStreamPlayer.", HE_MCP_OP {
+	p_tools->_add_operation("audio", "stop", EDIT, "path:string!", "Stops an AudioStreamPlayer.", HE_MCP_OP {
 		Node *player = get_node(t, c, "path", StringName(), false);
 		if (player && player->has_method("get_stream_playback")) {
 			player->call("stop");
@@ -1296,8 +1295,8 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		} else if (player) {
 			c->fail("The node is not an AudioStreamPlayer.");
 		} });
-	t->_add_operation("audio", "buses", READ, "", "Buses with their effects.", HE_MCP_OP { c->finish(describe_buses()); });
-	t->_add_operation("audio", "bus_add", EDIT, "name:string! index:integer send:string", "Adds a bus.", HE_MCP_OP {
+	p_tools->_add_operation("audio", "buses", READ, "", "Buses with their effects.", HE_MCP_OP { c->finish(describe_buses()); });
+	p_tools->_add_operation("audio", "bus_add", EDIT, "name:string! index:integer send:string", "Adds a bus.", HE_MCP_OP {
 		AudioServer *audio = AudioServer::get_singleton();
 		const String name = get_string(c, "name");
 		if (name.is_empty() || audio->get_bus_index(name) >= 0) {
@@ -1317,7 +1316,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		audio->set_bus_name(bus, name);
 		audio->set_bus_send(bus, get_string(c, "send", "Master"));
 		finish_buses(c, "Add Bus", before); });
-	t->_add_operation("audio", "bus_remove", EDIT, "name:string!", "Removes a bus. The buses that send to it send to Master.", HE_MCP_OP {
+	p_tools->_add_operation("audio", "bus_remove", EDIT, "name:string!", "Removes a bus. The buses that send to it send to Master.", HE_MCP_OP {
 		AudioServer *audio = AudioServer::get_singleton();
 		const int bus = find_bus(c, "name");
 		if (bus < 0) {
@@ -1335,7 +1334,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		}
 		audio->remove_bus(bus);
 		finish_buses(c, "Remove Bus", before); });
-	t->_add_operation("audio", "bus_set", EDIT, "name:string! new_name:string volume_db:number send:string mute:boolean solo:boolean bypass_effects:boolean", "Changes a bus.", HE_MCP_OP {
+	p_tools->_add_operation("audio", "bus_set", EDIT, "name:string! new_name:string volume_db:number send:string mute:boolean solo:boolean bypass_effects:boolean", "Changes a bus.", HE_MCP_OP {
 		AudioServer *audio = AudioServer::get_singleton();
 		const int bus = find_bus(c, "name");
 		const int send = bus >= 0 && c->arguments.has("send") ? find_bus(c, "send") : 0;
@@ -1372,7 +1371,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 			audio->set_bus_name(bus, new_name);
 		}
 		finish_buses(c, "Change Bus", before); });
-	t->_add_operation("audio", "effect_add", EDIT, "bus:string! class:string! properties:object index:integer enabled:boolean", "Adds an effect to a bus, such as AudioEffectReverb.", HE_MCP_OP {
+	p_tools->_add_operation("audio", "effect_add", EDIT, "bus:string! class:string! properties:object index:integer enabled:boolean", "Adds an effect to a bus, such as AudioEffectReverb.", HE_MCP_OP {
 		AudioServer *audio = AudioServer::get_singleton();
 		const int bus = find_bus(c, "bus");
 		if (bus < 0) {
@@ -1388,7 +1387,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		audio->add_bus_effect(bus, effect, index);
 		audio->set_bus_effect_enabled(bus, index, c->arguments.get("enabled", true));
 		finish_buses(c, "Add Effect", before); });
-	t->_add_operation("audio", "effect_set", EDIT, "bus:string! index:integer! properties:object enabled:boolean", "Changes an effect of a bus.", HE_MCP_OP {
+	p_tools->_add_operation("audio", "effect_set", EDIT, "bus:string! index:integer! properties:object enabled:boolean", "Changes an effect of a bus.", HE_MCP_OP {
 		AudioServer *audio = AudioServer::get_singleton();
 		const int bus = find_bus(c, "bus");
 		const int index = c->arguments["index"];
@@ -1409,7 +1408,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		audio->add_bus_effect(bus, effect, index);
 		audio->set_bus_effect_enabled(bus, index, enabled);
 		finish_buses(c, "Change Effect", before); });
-	t->_add_operation("audio", "effect_remove", EDIT, "bus:string! index:integer!", "Removes an effect of a bus.", HE_MCP_OP {
+	p_tools->_add_operation("audio", "effect_remove", EDIT, "bus:string! index:integer!", "Removes an effect of a bus.", HE_MCP_OP {
 		AudioServer *audio = AudioServer::get_singleton();
 		const int bus = find_bus(c, "bus");
 		const int index = c->arguments["index"];
@@ -1423,11 +1422,11 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		const Ref<AudioBusLayout> before = audio->generate_bus_layout();
 		audio->remove_bus_effect(bus, index);
 		finish_buses(c, "Remove Effect", before); });
-	t->_add_operation("audio", "layout_save", EDIT, "save_path:string! overwrite:boolean", "Saves a copy of the buses in another file.", HE_MCP_OP {
+	p_tools->_add_operation("audio", "layout_save", EDIT, "save_path:string! overwrite:boolean", "Saves a copy of the buses in another file.", HE_MCP_OP {
 		if (store_resource(t, c, AudioServer::get_singleton()->generate_bus_layout(), get_string(c, "save_path"), c->arguments.get("overwrite", false))) {
 			c->finish("Layout saved.");
 		} });
-	t->_add_operation("audio", "interactive_create", EDIT, "clips:objects! first:string save_path:string! overwrite:boolean", "Creates an AudioStreamInteractive from clips {name, stream, next}, where next is the clip that follows by itself.", HE_MCP_OP {
+	p_tools->_add_operation("audio", "interactive_create", EDIT, "clips:objects! first:string save_path:string! overwrite:boolean", "Creates an AudioStreamInteractive from clips {name, stream, next}, where next is the clip that follows by itself.", HE_MCP_OP {
 		const Array clips = c->arguments["clips"];
 		if (clips.is_empty() || clips.size() > 63) {
 			c->fail("There must be from 1 to 63 clips.");
@@ -1465,7 +1464,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		if (store_resource(t, c, music, get_string(c, "save_path"), c->arguments.get("overwrite", false))) {
 			c->finish("Music saved.");
 		} });
-	t->_add_operation("audio", "interactive_get", READ, "file:string!", "Clips of an AudioStreamInteractive.", HE_MCP_OP {
+	p_tools->_add_operation("audio", "interactive_get", READ, "file:string!", "Clips of an AudioStreamInteractive.", HE_MCP_OP {
 		const Ref<Resource> music = load_resource(t, c, get_string(c, "file"), "AudioStreamInteractive");
 		if (music.is_null()) {
 			return;
@@ -1484,7 +1483,7 @@ void HEMCPOps::register_animation(HEMCPTools *p_tools) {
 		result["clips"] = clips;
 		result["first"] = String(music->call("get_clip_name", music->call("get_initial_clip")));
 		c->finish(result); });
-	t->_add_operation("audio", "interactive_switch", EDIT, "path:string! clip:string!", "Changes the clip of an AudioStreamPlayer that is playing interactive music in the editor.", HE_MCP_OP {
+	p_tools->_add_operation("audio", "interactive_switch", EDIT, "path:string! clip:string!", "Changes the clip of an AudioStreamPlayer that is playing interactive music in the editor.", HE_MCP_OP {
 		Node *player = get_node(t, c, "path", StringName(), false);
 		if (!player) {
 			return;

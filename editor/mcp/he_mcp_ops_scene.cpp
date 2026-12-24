@@ -215,12 +215,11 @@ static bool write_drawing(HEMCPTools *p_tools, HEMCPOps::Call p_call, const Arra
 }
 
 void HEMCPOps::register_scene(HEMCPTools *p_tools) {
-	HEMCPTools *t = p_tools;
 	const HEMCPTools::Access READ = HEMCPTools::ACCESS_READ_ONLY;
 	const HEMCPTools::Access EDIT = HEMCPTools::ACCESS_FULL;
 
-	t->_add_group("node", "More operations on the nodes of the open scene. Paths are relative to its root.");
-	t->_add_operation("node", "find", READ, "name:string class:string group:string limit:integer", "Nodes whose name contains a text, of a class or its subclasses, or in a group.", HE_MCP_OP {
+	p_tools->_add_group("node", "More operations on the nodes of the open scene. Paths are relative to its root.");
+	p_tools->_add_operation("node", "find", READ, "name:string class:string group:string limit:integer", "Nodes whose name contains a text, of a class or its subclasses, or in a group.", HE_MCP_OP {
 		if (!get_root()) {
 			c->fail("There is no open scene.");
 			return;
@@ -254,7 +253,7 @@ void HEMCPOps::register_scene(HEMCPTools *p_tools) {
 		result["nodes"] = found;
 		result["total"] = total;
 		c->finish(result); });
-	t->_add_operation("node", "duplicate", EDIT, "path:string! name:string", "Copies a node and its children next to it.", HE_MCP_OP {
+	p_tools->_add_operation("node", "duplicate", EDIT, "path:string! name:string", "Copies a node and its children next to it.", HE_MCP_OP {
 		Node *node = get_node(t, c, "path");
 		if (!node) {
 			return;
@@ -284,7 +283,7 @@ void HEMCPOps::register_scene(HEMCPTools *p_tools) {
 		undo_redo->add_undo_method(node->get_parent(), "remove_child", copy);
 		undo_redo->commit_action();
 		finish_node(t, c, copy); });
-	t->_add_operation("node", "group_add", EDIT, "path:string! group:string!", "Adds a node to a group.", HE_MCP_OP {
+	p_tools->_add_operation("node", "group_add", EDIT, "path:string! group:string!", "Adds a node to a group.", HE_MCP_OP {
 		Node *node = get_node(t, c, "path");
 		const String group = get_string(c, "group");
 		if (!node) {
@@ -303,7 +302,7 @@ void HEMCPOps::register_scene(HEMCPTools *p_tools) {
 		undo_redo->add_undo_method(node, "remove_from_group", group);
 		undo_redo->commit_action();
 		c->finish(vformat("Added to \"%s\".", group)); });
-	t->_add_operation("node", "group_remove", EDIT, "path:string! group:string!", "Takes a node out of a group.", HE_MCP_OP {
+	p_tools->_add_operation("node", "group_remove", EDIT, "path:string! group:string!", "Takes a node out of a group.", HE_MCP_OP {
 		Node *node = get_node(t, c, "path");
 		const String group = get_string(c, "group");
 		if (!node) {
@@ -318,7 +317,7 @@ void HEMCPOps::register_scene(HEMCPTools *p_tools) {
 		undo_redo->add_undo_method(node, "add_to_group", group, true);
 		undo_redo->commit_action();
 		c->finish(vformat("Removed from \"%s\".", group)); });
-	t->_add_operation("node", "editable_children", EDIT, "path:string! editable:boolean!", "Whether the nodes inside an instantiated scene can be changed from this one.", HE_MCP_OP {
+	p_tools->_add_operation("node", "editable_children", EDIT, "path:string! editable:boolean!", "Whether the nodes inside an instantiated scene can be changed from this one.", HE_MCP_OP {
 		Node *node = get_node(t, c, "path");
 		if (!node) {
 			return;
@@ -345,8 +344,8 @@ void HEMCPOps::register_scene(HEMCPTools *p_tools) {
 		undo_redo->commit_action();
 		c->finish(editable ? "Its children can be changed." : "Its children can't be changed. Changes made to them are discarded when the scene is saved."); });
 
-	t->_add_group("scene", "More operations on scenes. To instantiate one, use node_add with its path as the class.");
-	t->_add_operation("scene", "save_as", EDIT, "path:string! overwrite:boolean", "Saves the open scene as another file.", HE_MCP_OP {
+	p_tools->_add_group("scene", "More operations on scenes. To instantiate one, use node_add with its path as the class.");
+	p_tools->_add_operation("scene", "save_as", EDIT, "path:string! overwrite:boolean", "Saves the open scene as another file.", HE_MCP_OP {
 		const String path = get_string(c, "path");
 		if (!get_root()) {
 			c->fail("There is no open scene.");
@@ -376,7 +375,7 @@ void HEMCPOps::register_scene(HEMCPTools *p_tools) {
 		}
 		EditorNode::get_editor_data().set_scene_path(EditorNode::get_editor_data().get_edited_scene(), path);
 		c->finish(vformat("Saved as %s.", path)); });
-	t->_add_operation("scene", "close", EDIT, "path:string discard:boolean", "Closes a scene, the current one by default. With unsaved changes it needs \"discard\".", HE_MCP_OP {
+	p_tools->_add_operation("scene", "close", EDIT, "path:string discard:boolean", "Closes a scene, the current one by default. With unsaved changes it needs \"discard\".", HE_MCP_OP {
 		EditorInterface *editor = EditorInterface::get_singleton();
 		const String current = get_root() ? get_root()->get_scene_file_path() : String();
 		const String path = get_string(c, "path", current);
@@ -402,8 +401,8 @@ void HEMCPOps::register_scene(HEMCPTools *p_tools) {
 		}
 		c->finish(vformat("Closed %s.", path)); });
 
-	t->_add_group("ui", "Interfaces made of Control nodes.");
-	t->_add_operation("ui", "anchors", EDIT, "path:string! preset:string! resize:string margin:integer", "Places a Control with a layout preset such as full_rect, center or top_wide. resize: minsize, keep_width, keep_height or keep_size.", HE_MCP_OP {
+	p_tools->_add_group("ui", "Interfaces made of Control nodes.");
+	p_tools->_add_operation("ui", "anchors", EDIT, "path:string! preset:string! resize:string margin:integer", "Places a Control with a layout preset such as full_rect, center or top_wide. resize: minsize, keep_width, keep_height or keep_size.", HE_MCP_OP {
 		Control *control = Object::cast_to<Control>(get_node(t, c, "path", "Control"));
 		int preset = 0;
 		int resize = 0;
@@ -418,7 +417,7 @@ void HEMCPOps::register_scene(HEMCPTools *p_tools) {
 		result["position"] = to_json(control->get_position());
 		result["size"] = to_json(control->get_size());
 		c->finish(result); });
-	t->_add_operation("ui", "text", EDIT, "path:string! text:string! bbcode:boolean", "Text of a Label, Button, LineEdit, TextEdit or RichTextLabel.", HE_MCP_OP {
+	p_tools->_add_operation("ui", "text", EDIT, "path:string! text:string! bbcode:boolean", "Text of a Label, Button, LineEdit, TextEdit or RichTextLabel.", HE_MCP_OP {
 		Node *node = get_node(t, c, "path");
 		if (!node) {
 			return;
@@ -431,7 +430,7 @@ void HEMCPOps::register_scene(HEMCPTools *p_tools) {
 		if (change(t, c, node, properties, "Set Text")) {
 			c->finish("Text changed.");
 		} });
-	t->_add_operation("ui", "build", EDIT, "tree:object! parent:string", "Adds a whole tree of nodes at once. Each node is {class, name, properties, anchors, margin, theme, script, groups, children}. Theme values go in properties, such as theme_override_constants/separation.", HE_MCP_OP {
+	p_tools->_add_operation("ui", "build", EDIT, "tree:object! parent:string", "Adds a whole tree of nodes at once. Each node is {class, name, properties, anchors, margin, theme, script, groups, children}. Theme values go in properties, such as theme_override_constants/separation.", HE_MCP_OP {
 		if (!c->arguments.has("parent")) {
 			c->arguments["parent"] = ".";
 		}
@@ -448,7 +447,7 @@ void HEMCPOps::register_scene(HEMCPTools *p_tools) {
 		add_node(undo_redo, parent, node);
 		undo_redo->commit_action();
 		finish_node(t, c, node); });
-	t->_add_operation("ui", "draw", EDIT, "path:string! shapes:objects! script_path:string! overwrite:boolean", "Writes a script that draws shapes and puts it on a node without a script. Each shape is {shape, color, width, filled} plus: line from to, rect position size, circle center radius, arc center radius start end in degrees, polyline points, polygon points, string position text font_size.", HE_MCP_OP {
+	p_tools->_add_operation("ui", "draw", EDIT, "path:string! shapes:objects! script_path:string! overwrite:boolean", "Writes a script that draws shapes and puts it on a node without a script. Each shape is {shape, color, width, filled} plus: line from to, rect position size, circle center radius, arc center radius start end in degrees, polyline points, polygon points, string position text font_size.", HE_MCP_OP {
 		Node *node = get_node(t, c, "path", "Control");
 		const String path = get_string(c, "script_path");
 		if (!node || !check_path(t, c, path, true)) {
@@ -486,8 +485,8 @@ void HEMCPOps::register_scene(HEMCPTools *p_tools) {
 		}
 		t->_finish_script(c, path, code); });
 
-	t->_add_group("camera", "Cameras of the open scene. Any other property is changed with node_set.");
-	t->_add_operation("camera", "create", EDIT, "type:string parent:string name:string preset:string current:boolean properties:object", "Adds a camera. type: 2d or 3d. preset: topdown_2d, platformer_2d, cinematic_3d or action_3d.", HE_MCP_OP {
+	p_tools->_add_group("camera", "Cameras of the open scene. Any other property is changed with node_set.");
+	p_tools->_add_operation("camera", "create", EDIT, "type:string parent:string name:string preset:string current:boolean properties:object", "Adds a camera. type: 2d or 3d. preset: topdown_2d, platformer_2d, cinematic_3d or action_3d.", HE_MCP_OP {
 		if (!c->arguments.has("parent")) {
 			c->arguments["parent"] = ".";
 		}
@@ -540,7 +539,7 @@ void HEMCPOps::register_scene(HEMCPTools *p_tools) {
 		}
 		undo_redo->commit_action();
 		c->finish(describe_camera(camera)); });
-	t->_add_operation("camera", "list", READ, "", "Cameras of the scene, with what differs from the defaults.", HE_MCP_OP {
+	p_tools->_add_operation("camera", "list", READ, "", "Cameras of the scene, with what differs from the defaults.", HE_MCP_OP {
 		if (!get_root()) {
 			c->fail("There is no open scene.");
 			return;
@@ -554,7 +553,7 @@ void HEMCPOps::register_scene(HEMCPTools *p_tools) {
 			}
 		}
 		c->finish(cameras); });
-	t->_add_operation("camera", "make_current", EDIT, "path:string!", "Makes a Camera3D the current one.", HE_MCP_OP {
+	p_tools->_add_operation("camera", "make_current", EDIT, "path:string!", "Makes a Camera3D the current one.", HE_MCP_OP {
 		Node *camera = get_node(t, c, "path", "Camera3D");
 		if (!camera) {
 			return;
@@ -564,7 +563,7 @@ void HEMCPOps::register_scene(HEMCPTools *p_tools) {
 		make_current(undo_redo, camera);
 		undo_redo->commit_action();
 		c->finish(describe_camera(camera)); });
-	t->_add_operation("camera", "limits", EDIT, "path:string! left:integer top:integer right:integer bottom:integer smoothed:boolean", "Area a Camera2D can't leave, in pixels.", HE_MCP_OP {
+	p_tools->_add_operation("camera", "limits", EDIT, "path:string! left:integer top:integer right:integer bottom:integer smoothed:boolean", "Area a Camera2D can't leave, in pixels.", HE_MCP_OP {
 		Node *camera = get_node(t, c, "path", "Camera2D");
 		if (!camera) {
 			return;
@@ -578,7 +577,7 @@ void HEMCPOps::register_scene(HEMCPTools *p_tools) {
 		if (change(t, c, camera, values, "Set Camera Limits")) {
 			c->finish(describe_camera(camera));
 		} });
-	t->_add_operation("camera", "damping", EDIT, "path:string! position_speed:number rotation_speed:number margins:object horizontal:boolean vertical:boolean", "Smooths a Camera2D. A speed of 0 turns the smoothing off. margins: {left, top, right, bottom} from 0 to 1.", HE_MCP_OP {
+	p_tools->_add_operation("camera", "damping", EDIT, "path:string! position_speed:number rotation_speed:number margins:object horizontal:boolean vertical:boolean", "Smooths a Camera2D. A speed of 0 turns the smoothing off. margins: {left, top, right, bottom} from 0 to 1.", HE_MCP_OP {
 		Node *camera = get_node(t, c, "path", "Camera2D");
 		if (!camera) {
 			return;
@@ -606,7 +605,7 @@ void HEMCPOps::register_scene(HEMCPTools *p_tools) {
 		if (change(t, c, camera, values, "Set Camera Damping")) {
 			c->finish(describe_camera(camera));
 		} });
-	t->_add_operation("camera", "follow", EDIT, "path:string! target:string! speed:number reset:boolean", "Makes a Camera2D follow a node by moving it under that node, centered unless \"reset\" is false.", HE_MCP_OP {
+	p_tools->_add_operation("camera", "follow", EDIT, "path:string! target:string! speed:number reset:boolean", "Makes a Camera2D follow a node by moving it under that node, centered unless \"reset\" is false.", HE_MCP_OP {
 		Node *camera = get_node(t, c, "path", "Camera2D");
 		Node *target = camera ? get_node(t, c, "target", "Node2D") : nullptr;
 		if (!target) {
@@ -645,7 +644,7 @@ void HEMCPOps::register_scene(HEMCPTools *p_tools) {
 		add_changes(undo_redo, camera, changes);
 		undo_redo->commit_action();
 		c->finish(describe_camera(camera)); });
-	t->_add_operation("camera", "framing", READ, "path:string! targets:array!", "Whether 3D nodes are inside the view of a Camera3D, by their bounds: inside, partial or outside.", HE_MCP_OP {
+	p_tools->_add_operation("camera", "framing", READ, "path:string! targets:array!", "Whether 3D nodes are inside the view of a Camera3D, by their bounds: inside, partial or outside.", HE_MCP_OP {
 		Camera3D *camera = Object::cast_to<Camera3D>(get_node(t, c, "path", "Camera3D", false));
 		if (!camera) {
 			return;

@@ -79,15 +79,14 @@ static void send_input(HEMCPTools *p_tools, HEMCPOps::Call p_call, const String 
 static const char *EVAL_HEADER = "extends Node\n\nfunc _he_eval():\n";
 
 void HEMCPOps::register_game(HEMCPTools *p_tools) {
-	HEMCPTools *t = p_tools;
 	const HEMCPTools::Access READ = HEMCPTools::ACCESS_READ_ONLY;
 	const HEMCPTools::Access EDIT = HEMCPTools::ACCESS_FULL;
 
-	t->_add_group("game", "The running game: its state, its interface and simulated input. Start it with run. Positions are in the coordinates of its main viewport, the same that game.ui returns.");
-	t->_add_operation("game", "status", READ, "", "Frame, scene, size, focus, performance and whether it is suspended.", HE_MCP_OP { ask_game(t, c, "status", Dictionary()); }, wait_reply);
-	t->_add_operation("game", "ui", READ, "root:string hidden:boolean", "Control nodes with their position, size, text and state. root: path such as /root/Main/Menu.", HE_MCP_OP { ask_game(t, c, "ui", c->arguments); }, wait_reply);
-	t->_add_operation("game", "input_state", READ, "actions:array", "Input actions that are pressed, by default the ones of the project.", HE_MCP_OP { ask_game(t, c, "input_state", c->arguments); }, wait_reply);
-	t->_add_operation("game", "eval", EDIT, "code:string! timeout:number", "Runs GDScript statements inside the game and returns what they return. It can use await, get_tree() and get_node(). timeout: seconds, 10 by default.", HE_MCP_OP {
+	p_tools->_add_group("game", "The running game: its state, its interface and simulated input. Start it with run. Positions are in the coordinates of its main viewport, the same that game.ui returns.");
+	p_tools->_add_operation("game", "status", READ, "", "Frame, scene, size, focus, performance and whether it is suspended.", HE_MCP_OP { ask_game(t, c, "status", Dictionary()); }, wait_reply);
+	p_tools->_add_operation("game", "ui", READ, "root:string hidden:boolean", "Control nodes with their position, size, text and state. root: path such as /root/Main/Menu.", HE_MCP_OP { ask_game(t, c, "ui", c->arguments); }, wait_reply);
+	p_tools->_add_operation("game", "input_state", READ, "actions:array", "Input actions that are pressed, by default the ones of the project.", HE_MCP_OP { ask_game(t, c, "input_state", c->arguments); }, wait_reply);
+	p_tools->_add_operation("game", "eval", EDIT, "code:string! timeout:number", "Runs GDScript statements inside the game and returns what they return. It can use await, get_tree() and get_node(). timeout: seconds, 10 by default.", HE_MCP_OP {
 		if (!require_game(c)) {
 			return;
 		}
@@ -122,12 +121,12 @@ void HEMCPOps::register_game(HEMCPTools *p_tools) {
 			return;
 		}
 		wait_reply(t, c); });
-	t->_add_operation("game", "key", EDIT, "key:string! pressed:boolean ctrl:boolean shift:boolean alt:boolean meta:boolean echo:boolean", "Presses and releases a key such as Space or A, or only one of the two with \"pressed\".", HE_MCP_OP { send_input(t, c, "key"); }, wait_reply);
-	t->_add_operation("game", "text", EDIT, "text:string! submit:boolean", "Types a text in the Control that has the focus, and Enter with \"submit\".", HE_MCP_OP { ask_game(t, c, "type", c->arguments); }, wait_reply);
-	t->_add_operation("game", "mouse", EDIT, "event:string position:any button:string", "Mouse. event: click by default, double_click, move, press or release, so press, move and release drag. button: left, right, middle, wheel_up or wheel_down.", HE_MCP_OP { send_input(t, c, "mouse"); }, wait_reply);
-	t->_add_operation("game", "gamepad", EDIT, "button:integer pressed:boolean axis:integer value:number device:integer", "Presses a gamepad button or moves an axis, from -1 to 1.", HE_MCP_OP { send_input(t, c, "gamepad"); }, wait_reply);
-	t->_add_operation("game", "action", EDIT, "action:string! pressed:boolean strength:number", "Presses and releases an input action, or only one of the two with \"pressed\".", HE_MCP_OP { send_input(t, c, "action"); }, wait_reply);
-	t->_add_operation("game", "sequence", EDIT, "steps:objects! settle:integer", "Several inputs at exact frames. Each step is {frame, input, ...}, where input is action, key, mouse or gamepad with the parameters of that operation. settle: frames to wait at the end.", HE_MCP_OP {
+	p_tools->_add_operation("game", "key", EDIT, "key:string! pressed:boolean ctrl:boolean shift:boolean alt:boolean meta:boolean echo:boolean", "Presses and releases a key such as Space or A, or only one of the two with \"pressed\".", HE_MCP_OP { send_input(t, c, "key"); }, wait_reply);
+	p_tools->_add_operation("game", "text", EDIT, "text:string! submit:boolean", "Types a text in the Control that has the focus, and Enter with \"submit\".", HE_MCP_OP { ask_game(t, c, "type", c->arguments); }, wait_reply);
+	p_tools->_add_operation("game", "mouse", EDIT, "event:string position:any button:string", "Mouse. event: click by default, double_click, move, press or release, so press, move and release drag. button: left, right, middle, wheel_up or wheel_down.", HE_MCP_OP { send_input(t, c, "mouse"); }, wait_reply);
+	p_tools->_add_operation("game", "gamepad", EDIT, "button:integer pressed:boolean axis:integer value:number device:integer", "Presses a gamepad button or moves an axis, from -1 to 1.", HE_MCP_OP { send_input(t, c, "gamepad"); }, wait_reply);
+	p_tools->_add_operation("game", "action", EDIT, "action:string! pressed:boolean strength:number", "Presses and releases an input action, or only one of the two with \"pressed\".", HE_MCP_OP { send_input(t, c, "action"); }, wait_reply);
+	p_tools->_add_operation("game", "sequence", EDIT, "steps:objects! settle:integer", "Several inputs at exact frames. Each step is {frame, input, ...}, where input is action, key, mouse or gamepad with the parameters of that operation. settle: frames to wait at the end.", HE_MCP_OP {
 		Array steps;
 		int last = 0;
 		for (const Variant &item : Array(c->arguments["steps"])) {
@@ -151,17 +150,17 @@ void HEMCPOps::register_game(HEMCPTools *p_tools) {
 		arguments["steps"] = steps;
 		arguments["settle"] = settle;
 		ask_game(t, c, "sequence", arguments, 10000 + uint64_t(last + settle) * 100); }, wait_reply);
-	t->_add_operation("game", "suspend", EDIT, "", "Freezes the game without entering the debugger.", HE_MCP_OP {
+	p_tools->_add_operation("game", "suspend", EDIT, "", "Freezes the game without entering the debugger.", HE_MCP_OP {
 		if (require_game(c)) {
 			get_debugger()->send_message("scene:suspend_changed", { true });
 			ask_game(t, c, "status", Dictionary());
 		} }, wait_reply);
-	t->_add_operation("game", "resume", EDIT, "", "Continues after suspend.", HE_MCP_OP {
+	p_tools->_add_operation("game", "resume", EDIT, "", "Continues after suspend.", HE_MCP_OP {
 		if (require_game(c)) {
 			get_debugger()->send_message("scene:suspend_changed", { false });
 			ask_game(t, c, "status", Dictionary());
 		} }, wait_reply);
-	t->_add_operation("game", "next_frame", EDIT, "", "Advances one frame of a suspended game.", HE_MCP_OP {
+	p_tools->_add_operation("game", "next_frame", EDIT, "", "Advances one frame of a suspended game.", HE_MCP_OP {
 		if (require_game(c)) {
 			get_debugger()->send_message("scene:next_frame", {});
 			ask_game(t, c, "status", Dictionary());

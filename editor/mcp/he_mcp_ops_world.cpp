@@ -357,12 +357,11 @@ static Ref<Resource> get_atlas(HEMCPTools *p_tools, HEMCPOps::Call p_call) {
 }
 
 void HEMCPOps::register_world(HEMCPTools *p_tools) {
-	HEMCPTools *t = p_tools;
 	const HEMCPTools::Access READ = HEMCPTools::ACCESS_READ_ONLY;
 	const HEMCPTools::Access EDIT = HEMCPTools::ACCESS_FULL;
 
-	t->_add_group("particles", "Particle systems of the open scene.");
-	t->_add_operation("particles", "create", EDIT, "type:string preset:string parent:string name:string properties:object", "Adds particles. type: gpu_3d, gpu_2d, cpu_3d or cpu_2d. preset: fire, smoke, spark_burst, magic_swirl, rain, explosion or lightning. The properties can be of the node or of ParticleProcessMaterial.", HE_MCP_OP {
+	p_tools->_add_group("particles", "Particle systems of the open scene.");
+	p_tools->_add_operation("particles", "create", EDIT, "type:string preset:string parent:string name:string properties:object", "Adds particles. type: gpu_3d, gpu_2d, cpu_3d or cpu_2d. preset: fire, smoke, spark_burst, magic_swirl, rain, explosion or lightning. The properties can be of the node or of ParticleProcessMaterial.", HE_MCP_OP {
 		if (!c->arguments.has("parent")) {
 			c->arguments["parent"] = ".";
 		}
@@ -446,12 +445,12 @@ void HEMCPOps::register_world(HEMCPTools *p_tools) {
 		add_node(undo_redo, parent, node);
 		undo_redo->commit_action();
 		c->finish(describe_particles(node)); });
-	t->_add_operation("particles", "get", READ, "path:string!", "Properties of the node and of its process material.", HE_MCP_OP {
+	p_tools->_add_operation("particles", "get", READ, "path:string!", "Properties of the node and of its process material.", HE_MCP_OP {
 		Node *node = get_node(t, c, "path", StringName(), false);
 		if (node && is_particles(c, node)) {
 			c->finish(describe_particles(node));
 		} });
-	t->_add_operation("particles", "set", EDIT, "path:string! properties:object!", "Changes properties of the node or of its process material, which is created if needed.", HE_MCP_OP {
+	p_tools->_add_operation("particles", "set", EDIT, "path:string! properties:object!", "Changes properties of the node or of its process material, which is created if needed.", HE_MCP_OP {
 		Node *node = get_node(t, c, "path");
 		if (!node || !is_particles(c, node)) {
 			return;
@@ -484,7 +483,7 @@ void HEMCPOps::register_world(HEMCPTools *p_tools) {
 		}
 		undo_redo->commit_action();
 		c->finish(describe_particles(node)); });
-	t->_add_operation("particles", "draw", EDIT, "path:string! mesh:any texture:any material:any pass:integer", "What each particle looks like: a mesh in 3D, for a draw pass from 1 to 4, a texture in 2D, and a material. They are res:// paths or {class, properties}.", HE_MCP_OP {
+	p_tools->_add_operation("particles", "draw", EDIT, "path:string! mesh:any texture:any material:any pass:integer", "What each particle looks like: a mesh in 3D, for a draw pass from 1 to 4, a texture in 2D, and a material. They are res:// paths or {class, properties}.", HE_MCP_OP {
 		Node *node = get_node(t, c, "path");
 		if (!node || !is_particles(c, node)) {
 			return;
@@ -537,7 +536,7 @@ void HEMCPOps::register_world(HEMCPTools *p_tools) {
 			return;
 		}
 		c->finish(describe_particles(node)); });
-	t->_add_operation("particles", "restart", EDIT, "path:string!", "Emits again from the start in the editor, which is needed to see one shot particles.", HE_MCP_OP {
+	p_tools->_add_operation("particles", "restart", EDIT, "path:string!", "Emits again from the start in the editor, which is needed to see one shot particles.", HE_MCP_OP {
 		Node *node = get_node(t, c, "path", StringName(), false);
 		if (node && is_particles(c, node)) {
 			node->call("restart");
@@ -546,8 +545,8 @@ void HEMCPOps::register_world(HEMCPTools *p_tools) {
 		} });
 
 	if (ClassDB::class_exists("CSGShape3D")) {
-		t->_add_group("csg", "Solids that are joined and cut, for prototyping levels.");
-		t->_add_operation("csg", "create", EDIT, "shape:string! operation:string parent:string name:string properties:object", "Adds a shape: box, sphere, cylinder, torus, polygon, mesh or combiner, which joins the shapes under it. operation: union, intersection or subtraction.", HE_MCP_OP {
+		p_tools->_add_group("csg", "Solids that are joined and cut, for prototyping levels.");
+		p_tools->_add_operation("csg", "create", EDIT, "shape:string! operation:string parent:string name:string properties:object", "Adds a shape: box, sphere, cylinder, torus, polygon, mesh or combiner, which joins the shapes under it. operation: union, intersection or subtraction.", HE_MCP_OP {
 			if (!c->arguments.has("parent")) {
 				c->arguments["parent"] = ".";
 			}
@@ -565,7 +564,7 @@ void HEMCPOps::register_world(HEMCPTools *p_tools) {
 				return;
 			}
 			create_node(t, c, parent, node); });
-		t->_add_operation("csg", "operation", EDIT, "path:string! operation:string!", "How a shape combines with the ones before it: union, intersection or subtraction.", HE_MCP_OP {
+		p_tools->_add_operation("csg", "operation", EDIT, "path:string! operation:string!", "How a shape combines with the ones before it: union, intersection or subtraction.", HE_MCP_OP {
 			Node *node = get_node(t, c, "path", "CSGShape3D");
 			int operation = 0;
 			if (!node || !get_choice(c, "operation", { "union", "intersection", "subtraction" }, operation)) {
@@ -576,7 +575,7 @@ void HEMCPOps::register_world(HEMCPTools *p_tools) {
 			if (change(t, c, node, values, "Set Operation")) {
 				c->finish("Operation changed.");
 			} });
-		t->_add_operation("csg", "bake", EDIT, "path:string! save_path:string! apply_override:boolean overwrite:boolean", "Saves the result of a root shape as a mesh, optionally with its material override in every surface.", HE_MCP_OP {
+		p_tools->_add_operation("csg", "bake", EDIT, "path:string! save_path:string! apply_override:boolean overwrite:boolean", "Saves the result of a root shape as a mesh, optionally with its material override in every surface.", HE_MCP_OP {
 			Node *node = get_node(t, c, "path", "CSGShape3D", false);
 			if (!node) {
 				return;
@@ -603,8 +602,8 @@ void HEMCPOps::register_world(HEMCPTools *p_tools) {
 	}
 
 	if (ClassDB::class_exists("GridMap")) {
-		t->_add_group("gridmap", "Cells of a GridMap. Cells are written as [x, y, z].");
-		t->_add_operation("gridmap", "items", READ, "path:string!", "Items of its mesh library.", HE_MCP_OP {
+		p_tools->_add_group("gridmap", "Cells of a GridMap. Cells are written as [x, y, z].");
+		p_tools->_add_operation("gridmap", "items", READ, "path:string!", "Items of its mesh library.", HE_MCP_OP {
 			Node *node = get_node(t, c, "path", "GridMap", false);
 			if (!node) {
 				return;
@@ -623,7 +622,7 @@ void HEMCPOps::register_world(HEMCPTools *p_tools) {
 				items.push_back(item);
 			}
 			c->finish(items); });
-		t->_add_operation("gridmap", "get", READ, "path:string! limit:integer", "Cells in use with their item and orientation.", HE_MCP_OP {
+		p_tools->_add_operation("gridmap", "get", READ, "path:string! limit:integer", "Cells in use with their item and orientation.", HE_MCP_OP {
 			Node *node = get_node(t, c, "path", "GridMap", false);
 			if (!node) {
 				return;
@@ -643,7 +642,7 @@ void HEMCPOps::register_world(HEMCPTools *p_tools) {
 			result["cells"] = cells;
 			result["total"] = used.size();
 			c->finish(result); });
-		t->_add_operation("gridmap", "set", EDIT, "path:string! item:integer! cells:values from:values size:values orientation:integer", "Puts an item in some cells, or in the area with a \"from\" cell and a \"size\". Item -1 empties them. orientation: 0 to 23.", HE_MCP_OP {
+		p_tools->_add_operation("gridmap", "set", EDIT, "path:string! item:integer! cells:values from:values size:values orientation:integer", "Puts an item in some cells, or in the area with a \"from\" cell and a \"size\". Item -1 empties them. orientation: 0 to 23.", HE_MCP_OP {
 			Node *node = get_node(t, c, "path", "GridMap");
 			Vector<Vector3i> cells;
 			if (!node || !get_cells(c, 3, cells)) {
@@ -667,7 +666,7 @@ void HEMCPOps::register_world(HEMCPTools *p_tools) {
 			}
 			undo_redo->commit_action();
 			c->finish(vformat("%d cells changed.", int(cells.size()))); });
-		t->_add_operation("gridmap", "clear", EDIT, "path:string!", "Empties all the cells.", HE_MCP_OP {
+		p_tools->_add_operation("gridmap", "clear", EDIT, "path:string!", "Empties all the cells.", HE_MCP_OP {
 			Node *node = get_node(t, c, "path", "GridMap");
 			if (!node) {
 				return;
@@ -683,8 +682,8 @@ void HEMCPOps::register_world(HEMCPTools *p_tools) {
 	}
 
 	if (ClassDB::class_exists("TileMapLayer")) {
-		t->_add_group("tilemap", "Cells of a TileMapLayer. Cells are written as [x, y].");
-		t->_add_operation("tilemap", "get", READ, "path:string! limit:integer", "Cells in use with their source, atlas coordinates and alternative.", HE_MCP_OP {
+		p_tools->_add_group("tilemap", "Cells of a TileMapLayer. Cells are written as [x, y].");
+		p_tools->_add_operation("tilemap", "get", READ, "path:string! limit:integer", "Cells in use with their source, atlas coordinates and alternative.", HE_MCP_OP {
 			Node *node = get_node(t, c, "path", "TileMapLayer", false);
 			if (!node) {
 				return;
@@ -707,7 +706,7 @@ void HEMCPOps::register_world(HEMCPTools *p_tools) {
 			result["total"] = used.size();
 			result["area"] = to_json(node->call("get_used_rect"));
 			c->finish(result); });
-		t->_add_operation("tilemap", "set", EDIT, "path:string! source:integer atlas:values alternative:integer erase:boolean cells:values from:values size:values", "Puts a tile in some cells, or in the area with a \"from\" cell and a \"size\". The tile is a source of the TileSet and its [column, row] in the atlas.", HE_MCP_OP {
+		p_tools->_add_operation("tilemap", "set", EDIT, "path:string! source:integer atlas:values alternative:integer erase:boolean cells:values from:values size:values", "Puts a tile in some cells, or in the area with a \"from\" cell and a \"size\". The tile is a source of the TileSet and its [column, row] in the atlas.", HE_MCP_OP {
 			Node *node = get_node(t, c, "path", "TileMapLayer");
 			Vector<Vector3i> cells;
 			if (!node || !get_cells(c, 2, cells)) {
@@ -741,7 +740,7 @@ void HEMCPOps::register_world(HEMCPTools *p_tools) {
 			}
 			undo_redo->commit_action();
 			c->finish(vformat("%d cells changed.", int(cells.size()))); });
-		t->_add_operation("tilemap", "terrain", EDIT, "path:string! terrain_set:integer terrain:integer! cells:values from:values size:values", "Paints a terrain, that chooses the tiles that match the ones around.", HE_MCP_OP {
+		p_tools->_add_operation("tilemap", "terrain", EDIT, "path:string! terrain_set:integer terrain:integer! cells:values from:values size:values", "Paints a terrain, that chooses the tiles that match the ones around.", HE_MCP_OP {
 			Node *node = get_node(t, c, "path", "TileMapLayer");
 			Vector<Vector3i> cells;
 			if (!node || !get_cells(c, 2, cells)) {
@@ -763,7 +762,7 @@ void HEMCPOps::register_world(HEMCPTools *p_tools) {
 			undo_redo->add_undo_method(node, "set_tile_map_data_from_array", node->call("get_tile_map_data_as_array"));
 			undo_redo->commit_action();
 			c->finish(vformat("%d cells painted.", int(cells.size()))); });
-		t->_add_operation("tilemap", "clear", EDIT, "path:string!", "Empties all the cells.", HE_MCP_OP {
+		p_tools->_add_operation("tilemap", "clear", EDIT, "path:string!", "Empties all the cells.", HE_MCP_OP {
 			Node *node = get_node(t, c, "path", "TileMapLayer");
 			if (!node) {
 				return;
@@ -774,8 +773,8 @@ void HEMCPOps::register_world(HEMCPTools *p_tools) {
 			undo_redo->commit_action();
 			c->finish("Emptied."); });
 
-		t->_add_group("tileset", "TileSet files.");
-		t->_add_operation("tileset", "create", EDIT, "texture:string! tile_size:any! tiles:values source:integer margins:any separation:any save_path:string! overwrite:boolean", "Creates a TileSet from an image. tiles: [column, row] of each one, or {coords, size}, all of the image by default. source: its id, 0 by default.", HE_MCP_OP {
+		p_tools->_add_group("tileset", "TileSet files.");
+		p_tools->_add_operation("tileset", "create", EDIT, "texture:string! tile_size:any! tiles:values source:integer margins:any separation:any save_path:string! overwrite:boolean", "Creates a TileSet from an image. tiles: [column, row] of each one, or {coords, size}, all of the image by default. source: its id, 0 by default.", HE_MCP_OP {
 			const Ref<Texture2D> texture = load_resource(t, c, get_string(c, "texture"), "Texture2D");
 			Variant tile_size;
 			Variant margins = Vector2i();
@@ -839,7 +838,7 @@ void HEMCPOps::register_world(HEMCPTools *p_tools) {
 			if (store_resource(t, c, tile_set, get_string(c, "save_path"), c->arguments.get("overwrite", false))) {
 				c->finish(vformat("TileSet saved with %d tiles.", tiles.size()));
 			} });
-		t->_add_operation("tileset", "tiles", READ, "file:string! source:integer", "Tiles of an atlas by [column, row], and the size of its grid.", HE_MCP_OP {
+		p_tools->_add_operation("tileset", "tiles", READ, "file:string! source:integer", "Tiles of an atlas by [column, row], and the size of its grid.", HE_MCP_OP {
 			const Ref<Resource> atlas = get_atlas(t, c);
 			if (atlas.is_null()) {
 				return;
@@ -855,7 +854,7 @@ void HEMCPOps::register_world(HEMCPTools *p_tools) {
 			result["tile_size"] = to_json(atlas->get("texture_region_size"));
 			result["texture"] = to_json(atlas->get("texture"));
 			c->finish(result); });
-		t->_add_operation("tileset", "image", READ, "file:string! source:integer max_size:integer", "Image of an atlas.", HE_MCP_OP {
+		p_tools->_add_operation("tileset", "image", READ, "file:string! source:integer max_size:integer", "Image of an atlas.", HE_MCP_OP {
 			const Ref<Resource> atlas = get_atlas(t, c);
 			const Ref<Texture2D> texture = atlas.is_valid() ? atlas->get("texture") : Variant();
 			if (texture.is_null()) {
@@ -871,8 +870,8 @@ void HEMCPOps::register_world(HEMCPTools *p_tools) {
 			c->finish_image(image, c->arguments.get("max_size", 1024)); });
 	}
 
-	t->_add_group("navigation", "Navigation meshes and paths.");
-	t->_add_operation("navigation", "bake", EDIT, "path:string! timeout:integer", "Calculates the navigation of a NavigationRegion3D or NavigationRegion2D from the scene, creating its mesh if needed.", HE_MCP_OP {
+	p_tools->_add_group("navigation", "Navigation meshes and paths.");
+	p_tools->_add_operation("navigation", "bake", EDIT, "path:string! timeout:integer", "Calculates the navigation of a NavigationRegion3D or NavigationRegion2D from the scene, creating its mesh if needed.", HE_MCP_OP {
 		Node *node = get_node(t, c, "path");
 		if (!node) {
 			return;
@@ -924,7 +923,7 @@ void HEMCPOps::register_world(HEMCPTools *p_tools) {
 			result["note"] = "It is empty. The region uses what is under it, by its meshes or its static colliders.";
 		}
 		c->finish(result); });
-	t->_add_operation("navigation", "path", READ, "from:any! to:any! region:string layers:integer optimize:boolean", "Path between two points of the world, in 2D or 3D, with the map of a region or the one of the scene.", HE_MCP_OP {
+	p_tools->_add_operation("navigation", "path", READ, "from:any! to:any! region:string layers:integer optimize:boolean", "Path between two points of the world, in 2D or 3D, with the map of a region or the one of the scene.", HE_MCP_OP {
 		if (!get_root()) {
 			c->fail("There is no open scene.");
 			return;

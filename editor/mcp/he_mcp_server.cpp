@@ -110,7 +110,7 @@ void HEMCPServer::update_state() {
 	}
 	error = String();
 	if (enabled && !is_listening()) {
-		get_token();
+		(void)get_token(); // Creates it.
 		server.instantiate();
 		// Other open editors may use the first ports.
 		for (int i = 0; i < PORT_ATTEMPTS && !server->is_listening() && wanted + i <= 65535; i++) {
@@ -219,11 +219,11 @@ bool HEMCPServer::_poll_client(Client &r_client) {
 
 // Returns whether a whole request was taken from the input.
 bool HEMCPServer::_take_request(Client &r_client) {
-	const uint8_t *data = r_client.input.ptr();
+	const uint8_t *input = r_client.input.ptr();
 	const int size = r_client.input.size();
 	int header_end = -1;
 	for (int i = 0; i + 3 < MIN(size, MAX_HEADER); i++) {
-		if (data[i] == '\r' && data[i + 1] == '\n' && data[i + 2] == '\r' && data[i + 3] == '\n') {
+		if (input[i] == '\r' && input[i + 1] == '\n' && input[i + 2] == '\r' && input[i + 3] == '\n') {
 			header_end = i;
 			break;
 		}
@@ -236,7 +236,7 @@ bool HEMCPServer::_take_request(Client &r_client) {
 		return false;
 	}
 
-	const Vector<String> lines = String::utf8((const char *)data, header_end).split("\r\n");
+	const Vector<String> lines = String::utf8((const char *)input, header_end).split("\r\n");
 	const Vector<String> request = lines[0].split(" ");
 	HashMap<String, String> headers;
 	for (int i = 1; i < lines.size(); i++) {
@@ -276,7 +276,7 @@ bool HEMCPServer::_take_request(Client &r_client) {
 	if (size < total) {
 		return false;
 	}
-	const String body = String::utf8((const char *)data + header_end + 4, int(length));
+	const String body = String::utf8((const char *)input + header_end + 4, int(length));
 	r_client.input = r_client.input.slice(total);
 	r_client.close_when_written = get_header("connection").to_lower() == "close";
 
