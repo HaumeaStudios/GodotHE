@@ -64,13 +64,6 @@
 
 namespace {
 
-void wipe_memory(void *p_data, size_t p_size) {
-	volatile uint8_t *data = (volatile uint8_t *)p_data;
-	for (size_t i = 0; i < p_size; i++) {
-		data[i] = 0;
-	}
-}
-
 struct Features {
 	bool aes = false;
 	bool sha256 = false;
@@ -304,8 +297,8 @@ HE_CRYPTO_TARGET void decrypt_cfb(const uint8_t p_key[32], const uint8_t p_iv[16
 		r_dst += count * AES_BLOCK;
 		blocks -= count;
 	}
-	wipe_memory(words, sizeof(words));
-	wipe_memory(round_keys, sizeof(round_keys));
+	HECrypto::wipe_memory(words, sizeof(words));
+	HECrypto::wipe_memory(round_keys, sizeof(round_keys));
 }
 
 #else
@@ -316,6 +309,13 @@ void decrypt_cfb(const uint8_t *, const uint8_t *, const uint8_t *, uint8_t *, u
 #endif // HE_CRYPTO_X86 || HE_CRYPTO_ARM
 
 } // namespace
+
+void HECrypto::wipe_memory(void *p_data, size_t p_size) {
+	volatile uint8_t *data = (volatile uint8_t *)p_data;
+	for (size_t i = 0; i < p_size; i++) {
+		data[i] = 0;
+	}
+}
 
 bool HECrypto::has_aes() {
 	return get_features().aes;

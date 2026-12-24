@@ -80,13 +80,6 @@ const uint8_t share_marker[MARKER_SIZE] = {
 	0x31, 0x2a, 0xd1, 0x6b, 0x08, 0xbf, 0x93, 0x57, 0xe4, 0x12, 0x7c, 0xaa, 0x39, 0xd5, 0x60, 0x8e
 };
 
-void wipe_memory(void *p_data, size_t p_size) {
-	volatile uint8_t *data = (volatile uint8_t *)p_data;
-	for (size_t i = 0; i < p_size; i++) {
-		data[i] = 0;
-	}
-}
-
 void derive_wrap(const uint8_t *p_mask_a, const uint8_t *p_mask_b, uint8_t r_wrap[32]) {
 	uint8_t material[64];
 	for (int i = 0; i < 32; i++) {
@@ -94,7 +87,7 @@ void derive_wrap(const uint8_t *p_mask_a, const uint8_t *p_mask_b, uint8_t r_wra
 		material[32 + i] = p_mask_b[i];
 	}
 	CryptoCore::sha256(material, sizeof(material), r_wrap);
-	wipe_memory(material, sizeof(material));
+	HECrypto::wipe_memory(material, sizeof(material));
 }
 
 // Reads the first filled share slot of a native scripts library image, false if there is none.
@@ -120,7 +113,7 @@ bool read_share_slot(const uint8_t *p_image, uint64_t p_size, uint8_t r_share[32
 			for (int i = 0; i < 32; i++) {
 				r_share[i] = slot->wrapped[i] ^ wrap[i];
 			}
-			wipe_memory(wrap, sizeof(wrap));
+			HECrypto::wipe_memory(wrap, sizeof(wrap));
 			return true;
 		}
 		at += sizeof(KeySlot);
@@ -148,10 +141,10 @@ bool HEPackProtection::_read_key(uint8_t *r_key) {
 		for (int i = 0; i < 32; i++) {
 			r_key[i] = key_slot.wrapped[i] ^ wrap[i];
 		}
-		wipe_memory(wrap, sizeof(wrap));
+		HECrypto::wipe_memory(wrap, sizeof(wrap));
 	}
-	wipe_memory(mask_a, sizeof(mask_a));
-	wipe_memory(mask_b, sizeof(mask_b));
+	HECrypto::wipe_memory(mask_a, sizeof(mask_a));
+	HECrypto::wipe_memory(mask_b, sizeof(mask_b));
 	return true;
 }
 
@@ -239,7 +232,7 @@ Vector<uint8_t> HEPackProtection::read_library_share(const String &p_path) {
 		share.resize(KEY_SIZE);
 		memcpy(share.ptrw(), bytes, KEY_SIZE);
 	}
-	wipe_memory(bytes, sizeof(bytes));
+	HECrypto::wipe_memory(bytes, sizeof(bytes));
 	return share;
 }
 
@@ -277,7 +270,7 @@ String HEPackProtection::guess_library_path() {
 
 void HEPackProtection::wipe(Vector<uint8_t> &r_data) {
 	if (!r_data.is_empty()) {
-		wipe_memory(r_data.ptrw(), r_data.size());
+		HECrypto::wipe_memory(r_data.ptrw(), r_data.size());
 	}
 	r_data.clear();
 }
@@ -326,8 +319,8 @@ void HEPackProtection::hmac_sha256(const Vector<uint8_t> &p_key, const Vector<co
 	const auto hash_parts = HECrypto::has_sha256() ? _hash_parts<HECrypto::SHA256> : _hash_parts<CryptoCore::SHA256Context>;
 	hash_parts(inner_pad, p_parts, p_sizes, inner);
 	hash_parts(outer_pad, { inner }, { sizeof(inner) }, r_tag);
-	wipe_memory(inner_pad, sizeof(inner_pad));
-	wipe_memory(outer_pad, sizeof(outer_pad));
+	HECrypto::wipe_memory(inner_pad, sizeof(inner_pad));
+	HECrypto::wipe_memory(outer_pad, sizeof(outer_pad));
 }
 
 #ifdef TOOLS_ENABLED
@@ -443,8 +436,8 @@ int HEPackProtection::provision_library_share(uint8_t *p_image, uint64_t p_size,
 		for (int i = 0; i < 32; i++) {
 			slot->wrapped[i] = p_share[i] ^ wrap[i];
 		}
-		wipe_memory(wrap, sizeof(wrap));
-		wipe_memory(masks, sizeof(masks));
+		HECrypto::wipe_memory(wrap, sizeof(wrap));
+		HECrypto::wipe_memory(masks, sizeof(masks));
 		at += sizeof(KeySlot);
 		count++;
 	}

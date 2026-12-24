@@ -1565,3 +1565,19 @@ Variant GDScriptFunction::_call_native(GDScriptInstance *p_instance, const Varia
 
 	return result;
 }
+
+// Builds that join several files into one would see them in the others.
+#undef OPERATION
+#undef VALUE
+#undef ARGUMENTS
+#undef CODE
+#undef EXTRA
+#undef NAME
+#undef VM_GOES_ON
+#undef NEXT
+#undef JUMP
+#undef FINISHED
+#undef DONE_WITH_ERROR
+#undef METHOD_CALL_STARTS
+#undef METHOD_CALL_ENDS
+#undef GET_CALL_OBJECT

@@ -40,14 +40,14 @@ struct TemplateFile {
 	String sha256;
 };
 
-static HashMap<String, TemplateFile> files;
+static HashMap<String, TemplateFile> template_files;
 
 String HETemplateSource::get_manifest_url() {
 	return "https://github.com/HaumeaStudios/GodotHE/releases/download/v" GODOT_VERSION_NUMBER "-" GODOT_VERSION_STATUS "/export_templates.json";
 }
 
 String HETemplateSource::load_manifest(const Dictionary &p_manifest) {
-	files.clear();
+	template_files.clear();
 	const String version = p_manifest.get("version", String());
 	if (version != GODOT_VERSION_FULL_CONFIG) {
 		return vformat(TTR("The export templates found are of version \"%s\", instead of \"%s\"."), version, GODOT_VERSION_FULL_CONFIG);
@@ -55,13 +55,13 @@ String HETemplateSource::load_manifest(const Dictionary &p_manifest) {
 	const Dictionary manifest_files = p_manifest.get("files", Dictionary());
 	for (const KeyValue<Variant, Variant> &E : manifest_files) {
 		const Dictionary info = E.value;
-		files[E.key] = { info.get("size", 0), info.get("sha256", String()) };
+		template_files[E.key] = { info.get("size", 0), info.get("sha256", String()) };
 	}
 	return String();
 }
 
 String HETemplateSource::check_file(const String &p_name, const PackedByteArray &p_data) {
-	const TemplateFile *file = files.getptr(p_name);
+	const TemplateFile *file = template_files.getptr(p_name);
 	unsigned char hash[32];
 	if (!file || file->size != p_data.size() || CryptoCore::sha256(p_data.ptr(), p_data.size(), hash) != OK || file->sha256 != String::hex_encode_buffer(hash, 32)) {
 		return TTR("The downloaded file is damaged: its size or its hash is not the expected one");

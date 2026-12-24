@@ -36,6 +36,9 @@
 // The results are the same, so files don't depend on what wrote them.
 class HECrypto {
 public:
+	// The compiler never removes it, unlike `memset()`.
+	static void wipe_memory(void *p_data, size_t p_size);
+
 	static bool has_aes();
 	static bool has_sha256();
 
