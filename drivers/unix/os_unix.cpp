@@ -90,7 +90,7 @@
 #define RTLD_DEEPBIND 0
 #endif
 
-#ifndef ASAN_ENABLED
+#if !defined(ASAN_ENABLED) && !defined(TSAN_ENABLED)
 #define GODOT_DLOPEN_MODE RTLD_NOW | RTLD_DEEPBIND
 #else
 #define GODOT_DLOPEN_MODE RTLD_NOW
