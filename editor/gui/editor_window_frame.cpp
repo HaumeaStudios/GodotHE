@@ -239,6 +239,8 @@ void EditorWindowEdges::_notification(int p_what) {
 EditorWindowEdges::EditorWindowEdges() {
 	set_mouse_filter(MOUSE_FILTER_IGNORE);
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT);
+	// The edges are physical, right-to-left languages must not mirror them.
+	set_layout_direction(LAYOUT_DIRECTION_LTR);
 
 	// Ordered as DisplayServerEnums::WindowResizeEdge: anchors of each handle and its cursor.
 	struct Handle {
