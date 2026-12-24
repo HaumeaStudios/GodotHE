@@ -1188,11 +1188,18 @@ void EditorExportPlatformAppleEmbedded::_add_assets_to_project(const String &p_o
 		String &pbx_build = asset.is_framework ? pbx_frameworks_build : pbx_resources_build;
 		String &pbx_refs = asset.is_framework ? pbx_frameworks_refs : pbx_resources_refs;
 
-		if (pbx_build.length() > 0) {
-			pbx_build += ",\n";
+		// The game opens the library with its native scripts by itself. The linker of Zig exports `___dso_handle`
+		// from it, and linking it would replace the one of the game.
+		const bool is_linked = asset.exported_path.get_file() != "he_scripts.xcframework";
+		if (is_linked) {
+			if (pbx_build.length() > 0) {
+				pbx_build += ",\n";
+			}
+			pbx_build += build_id;
+		}
+		if (pbx_refs.length() > 0) {
 			pbx_refs += ",\n";
 		}
-		pbx_build += build_id;
 		pbx_refs += ref_id;
 
 		Dictionary format_dict;
