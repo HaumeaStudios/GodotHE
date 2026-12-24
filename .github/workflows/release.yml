@@ -1,0 +1,331 @@
+name: 🚀 Release
+# Builds the editors and the export templates, and leaves them in a draft of a release.
+# The tag is created when the draft is published.
+on:
+  push:
+    branches: ["release/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}|${{ github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  BUILD_NAME: haumea
+  SCONS_FLAGS: production=yes debug_symbols=no redirect_build_objects=no
+  EM_VERSION: 6.0.12
+  LINUX_SDK_VERSION: godot-2026.05.x-1
+  PYTHONIOENCODING: utf8
+
+jobs:
+  windows:
+    name: 🏁 Windows ${{ matrix.arch }} (${{ matrix.target }})
+    runs-on: windows-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, x86_32, arm64]
+        target: [editor, template_debug, template_release]
+        exclude:
+          - arch: x86_32
+            target: editor
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/godot-deps
+      - name: Download dependencies
+        run: |
+          foreach ($name in "d3d12_sdk_windows", "angle", "accesskit") {
+            python "misc/scripts/install_$name.py"
+            if ($LASTEXITCODE) { exit 1 }
+          }
+      - name: Compilation
+        # Without the Agility SDK, which would need its libraries next to the program.
+        run: scons platform=windows arch=${{ matrix.arch }} target=${{ matrix.target }} ${{ env.SCONS_FLAGS }} d3d12=yes angle=yes accesskit=yes agility_sdk_path=
+      - name: Package
+        run: |
+          if ("${{ matrix.target }}" -eq "editor") {
+            python misc/he/package.py editor windows ${{ matrix.arch }} --output out
+          } else {
+            python misc/he/package.py templates windows --output out
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.target == 'editor' && 'editor' || 'templates' }}-windows-${{ matrix.arch }}-${{ matrix.target }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 7
+
+  linux:
+    name: 🐧 Linux ${{ matrix.arch }} (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, x86_32, arm64, arm32]
+        target: [editor, template_debug, template_release]
+        exclude:
+          - arch: x86_32
+            target: editor
+          - arch: arm32
+            target: editor
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up the Linux SDK of Godot
+        # Its old system libraries let the builds run on more distributions.
+        run: |
+          case ${{ matrix.arch }} in
+            x86_64) triple=x86_64-godot-linux-gnu ;;
+            x86_32) triple=i686-godot-linux-gnu ;;
+            arm64) triple=aarch64-godot-linux-gnu ;;
+            arm32) triple=arm-godot-linux-gnueabihf ;;
+          esac
+          sdk=${triple}_sdk-buildroot
+          curl -fsSL --retry 5 https://github.com/godotengine/buildroot/releases/download/$LINUX_SDK_VERSION/$sdk.tar.bz2 | tar xj -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/$sdk/relocate-sdk.sh"
+          echo "LINUX_SDK=$RUNNER_TEMP/$sdk" >> "$GITHUB_ENV"
+      - name: Download AccessKit
+        run: python3 misc/scripts/install_accesskit.py
+      - name: Compilation
+        run: PATH="$LINUX_SDK/bin:$PATH" scons platform=linuxbsd arch=${{ matrix.arch }} target=${{ matrix.target }} $SCONS_FLAGS accesskit=yes
+      - name: Package
+        run: |
+          if [ "${{ matrix.target }}" = editor ]; then
+            python3 misc/he/package.py editor linux ${{ matrix.arch }} --output out
+          else
+            python3 misc/he/package.py templates linux --output out
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.target == 'editor' && 'editor' || 'templates' }}-linux-${{ matrix.arch }}-${{ matrix.target }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 7
+
+  web:
+    name: 🌐 Web (${{ matrix.target }}, threads=${{ matrix.threads }}, extensions=${{ matrix.dlink }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [template_debug, template_release]
+        threads: ["yes", "no"]
+        dlink: ["yes", "no"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: emscripten-core/setup-emsdk@v16
+        with:
+          version: ${{ env.EM_VERSION }}
+          no-cache: true
+      - uses: ./.github/actions/godot-deps
+      - name: Compilation
+        run: scons platform=web target=${{ matrix.target }} threads=${{ matrix.threads }} dlink_enabled=${{ matrix.dlink }} $SCONS_FLAGS
+      - name: Package
+        run: python misc/he/package.py templates web --output out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: templates-web-${{ matrix.target }}-${{ matrix.threads }}-${{ matrix.dlink }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 7
+
+  android-libraries:
+    name: 🤖 Android ${{ matrix.arch }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm32, arm64, x86_32, x86_64]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: ./.github/actions/godot-deps
+      - name: Download dependencies
+        run: |
+          python misc/scripts/install_accesskit.py
+          python misc/scripts/install_swappy_android.py
+      - name: Compilation
+        run: |
+          for target in template_debug template_release; do
+            scons platform=android arch=${{ matrix.arch }} target=$target $SCONS_FLAGS accesskit=yes swappy=yes
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-${{ matrix.arch }}
+          path: platform/android/java/lib/libs
+          if-no-files-found: error
+          retention-days: 1
+
+  android:
+    name: 🤖 Android templates
+    needs: android-libraries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: android-*
+          path: platform/android/java/lib/libs
+          merge-multiple: true
+      - name: Generate the templates
+        working-directory: platform/android/java
+        run: ./gradlew generateGodotTemplates
+      - name: Package
+        run: |
+          python3 misc/he/package.py templates android --output out
+          for kind in debug release; do
+            unzip -l out/android_$kind.apk | grep -c 'lib/.*/libgodot_android.so' | grep -qx 4
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: templates-android
+          path: out/*
+          if-no-files-found: error
+          retention-days: 7
+
+  apple-binaries:
+    name: 🍎 ${{ matrix.platform }} (${{ matrix.target }})
+    runs-on: macos-26
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [macos, ios, visionos]
+        target: [editor, template_debug, template_release]
+        exclude:
+          - platform: ios
+            target: editor
+          - platform: visionos
+            target: editor
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/godot-deps
+      - name: Download dependencies
+        run: |
+          python misc/scripts/install_accesskit.py
+          if [ ${{ matrix.platform }} = macos ]; then
+            python misc/scripts/install_angle.py
+          fi
+          if [ ${{ matrix.platform }} != visionos ]; then
+            sh misc/scripts/install_vulkan_sdk_macos.sh
+          fi
+      - name: Compilation
+        run: |
+          build() { scons platform=${{ matrix.platform }} target=${{ matrix.target }} $SCONS_FLAGS "$@"; }
+          case ${{ matrix.platform }} in
+            macos)
+              build arch=x86_64 vulkan=yes accesskit=yes angle=yes metal=no
+              build arch=arm64 vulkan=yes accesskit=yes angle=yes
+              strip bin/godot.macos.*
+              ;;
+            ios)
+              build arch=arm64 accesskit=yes
+              build arch=arm64 simulator=yes accesskit=yes
+              build arch=x86_64 simulator=yes accesskit=yes
+              ;;
+            visionos)
+              build arch=arm64
+              build arch=arm64 simulator=yes
+              ;;
+          esac
+          mkdir out
+          mv bin/*godot* out/
+          ls -l out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apple-${{ matrix.platform }}-${{ matrix.target }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 1
+
+  apple:
+    name: 🍎 Apple bundles
+    needs: apple-binaries
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download dependencies
+        run: |
+          python3 misc/scripts/install_accesskit.py
+          sh misc/scripts/install_vulkan_sdk_macos.sh
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: apple-*
+          path: bin
+          merge-multiple: true
+      - name: Package
+        run: |
+          chmod +x bin/godot.macos.*
+          python3 misc/he/package.py editor macos --output out-editor
+          for platform in macos ios visionos; do
+            python3 misc/he/package.py templates $platform --output out-templates
+          done
+          "bin/Godot HE.app/Contents/MacOS/Godot" --version
+          lipo -info "bin/Godot HE.app/Contents/MacOS/Godot"
+          unzip -l out-templates/ios.zip | grep -E '\.a$'
+          unzip -l out-templates/visionos.zip | grep -E '\.a$'
+          unzip -l out-templates/macos.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: editor-macos
+          path: out-editor/*
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: templates-apple
+          path: out-templates/*
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    name: 📦 Draft of the release
+    needs: [windows, linux, web, android, apple]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: editor-*
+          path: release
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: templates-*
+          path: release/templates
+          merge-multiple: true
+      - name: Package
+        run: |
+          python3 misc/he/package.py release release
+          ls -l release
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(python3 -c 'import version as v; print(f"{v.major}.{v.minor}" + (f".{v.patch}" if v.patch else "") + f"-{v.status}")')
+          tag=v$version
+          # Drafts of an earlier attempt are replaced, published releases never are.
+          if [ "$(gh release view $tag --json isDraft -q .isDraft || echo none)" = false ]; then
+            echo "::error::$tag is already published."
+            exit 1
+          fi
+          gh release delete $tag --yes || true
+          gh release create $tag release/* --draft --target $GITHUB_SHA --title "Godot $version" --notes "Built from $GITHUB_SHA."
