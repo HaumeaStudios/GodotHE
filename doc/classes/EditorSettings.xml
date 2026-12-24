@@ -971,12 +971,6 @@
 		<member name="interface/accessibility/property_descriptions" type="bool" setter="" getter="">
 			If [code]true[/code], editor inspector uses property documentation as an accessible description of the property.
 		</member>
-		<member name="interface/editor/appearance/custom_window_frame" type="bool" setter="" getter="">
-			If [code]true[/code], the editor draws its own window buttons and borders instead of the native ones. Godot HE only. Not used on macOS and Android.
-		</member>
-		<member name="interface/editor/appearance/hide_side_docks_in_script_editor" type="bool" setter="" getter="">
-			If [code]true[/code], the script editor takes the whole width of the editor and the side docks are hidden while it is shown. Godot HE only.
-		</member>
 		<member name="interface/editor/appearance/accept_dialog_cancel_ok_buttons" type="int" setter="" getter="">
 			How to position the Cancel and OK buttons in the editor's [AcceptDialog] windows. Different platforms have different conventions for this, which can be overridden through this setting to avoid accidental clicks when using Godot on multiple platforms.
 			- [b]Auto[/b] follows the platform convention: OK first on Windows, KDE, and LXQt; Cancel first on macOS and other Linux desktop environments.
@@ -993,6 +987,9 @@
 			The custom editor scale factor to use. This can be used for displays with very high DPI where a scale factor of 200% is not sufficient.
 			[b]Note:[/b] Only effective if [member interface/editor/appearance/display_scale] is set to [b]Custom[/b].
 		</member>
+		<member name="interface/editor/appearance/custom_window_frame" type="bool" setter="" getter="">
+			If [code]true[/code], the editor draws its own window buttons and borders instead of the native ones. Godot HE only. Not used on macOS and Android.
+		</member>
 		<member name="interface/editor/appearance/display_scale" type="int" setter="" getter="">
 			The display scale factor to use for the editor interface. Higher values are more suited to hiDPI/Retina displays.
 			If set to [b]Auto[/b], the editor scale is automatically determined based on the screen resolution and reported display DPI. This heuristic is not always ideal, which means you can get better results by setting the editor scale manually.
@@ -1004,6 +1001,9 @@
 		<member name="interface/editor/appearance/expand_to_title" type="bool" setter="" getter="">
 			Expanding main editor window content to the title, if supported by [DisplayServer]. See [constant DisplayServer.WINDOW_FLAG_EXTEND_TO_TITLE].
 			Specific to the macOS platform.
+		</member>
+		<member name="interface/editor/appearance/hide_side_docks_in_script_editor" type="bool" setter="" getter="">
+			If [code]true[/code], the script editor takes the whole width of the editor and the side docks are hidden while it is shown. Godot HE only.
 		</member>
 		<member name="interface/editor/appearance/max_sticky_tree_items" type="int" setter="" getter="">
 			The maximum number of tree items allowed to stick to the top while its children are in view. A value of [code]0[/code] disables sticking.
@@ -1367,6 +1367,9 @@
 		<member name="network/he_mcp/port" type="int" setter="" getter="">
 			The port of the MCP server. If another editor uses it, the next free one is taken. Godot HE only.
 		</member>
+		<member name="network/he_mcp/token" type="String" setter="" getter="">
+			The private token that AI assistants need to connect to the MCP server. The editor creates it. Godot HE only.
+		</member>
 		<member name="network/http_proxy/host" type="String" setter="" getter="">
 			The host to use to contact the HTTP and HTTPS proxy in the editor (for the asset store and export template downloads). See also [member network/http_proxy/port].
 			[b]Note:[/b] Godot currently doesn't automatically use system proxy settings, so you have to enter them manually here if needed.
@@ -1424,11 +1427,11 @@
 		<member name="run/bottom_panel/action_on_play" type="int" setter="" getter="">
 			The action to execute on the bottom panel when running the project. Godot HE uses [member run/bottom_panel/he_action_on_play] instead.
 		</member>
-		<member name="run/bottom_panel/he_action_on_play" type="int" setter="" getter="">
-			What Godot HE does with the bottom panel when the project runs. Godot HE only, it replaces [member run/bottom_panel/action_on_play].
-		</member>
 		<member name="run/bottom_panel/action_on_stop" type="int" setter="" getter="">
 			The action to execute on the bottom panel when stopping the project.
+		</member>
+		<member name="run/bottom_panel/he_action_on_play" type="int" setter="" getter="">
+			What Godot HE does with the bottom panel when the project runs. Godot HE only, it replaces [member run/bottom_panel/action_on_play].
 		</member>
 		<member name="run/output/always_clear_output_on_play" type="bool" setter="" getter="">
 			If [code]true[/code], the editor will clear the Output panel when running the project.
