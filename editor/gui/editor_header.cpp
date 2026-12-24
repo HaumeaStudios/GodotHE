@@ -128,6 +128,10 @@ void EditorHeader::add_menu_row(Control *p_control) {
 	project_name = memnew(Label);
 	project_name->set_auto_translate_mode(AUTO_TRANSLATE_MODE_DISABLED);
 	row->add_child(project_name);
+	end_spacer = memnew(Control);
+	end_spacer->set_mouse_filter(MOUSE_FILTER_IGNORE);
+	end_spacer->hide();
+	row->add_child(end_spacer);
 	if (EditorWindowFrame::is_enabled()) {
 		row->add_child(memnew(EditorWindowControls));
 	}
@@ -140,8 +144,24 @@ void EditorHeader::add_document_control(Control *p_control) {
 	document_row->add_child(p_control);
 }
 
+// The room for the buttons that macOS draws over the window. They stay on the left in right-to-left languages
+// if the system uses another one.
+void EditorHeader::set_window_buttons_margins(int p_start, int p_end) {
+	start_spacer->set_custom_minimum_size(Size2(p_start, 0));
+	start_spacer->set_visible(p_start > 0);
+	if (end_spacer) {
+		end_spacer->set_custom_minimum_size(Size2(p_end, 0));
+		end_spacer->set_visible(p_end > 0);
+	}
+}
+
 EditorHeader::EditorHeader() {
 	set_mouse_filter(MOUSE_FILTER_STOP);
+	start_spacer = memnew(Control);
+	start_spacer->set_mouse_filter(MOUSE_FILTER_IGNORE);
+	start_spacer->hide();
+	add_child(start_spacer);
+
 	logo = memnew(EditorHeaderLogo);
 	logo->set_stretch_mode(TextureRect::STRETCH_KEEP_CENTERED);
 	logo->set_custom_minimum_size(Size2(60, 0) * EDSCALE);

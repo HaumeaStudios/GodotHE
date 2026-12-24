@@ -54,6 +54,8 @@ public:
 class EditorHeader : public HBoxContainer {
 	GDCLASS(EditorHeader, HBoxContainer);
 
+	Control *start_spacer = nullptr;
+	Control *end_spacer = nullptr;
 	EditorHeaderLogo *logo = nullptr;
 	VBoxContainer *rows = nullptr;
 	HBoxContainer *document_row = nullptr;
@@ -68,6 +70,7 @@ protected:
 public:
 	void add_menu_row(Control *p_control);
 	void add_document_control(Control *p_control);
+	void set_window_buttons_margins(int p_start, int p_end);
 
 	EditorHeader();
 };

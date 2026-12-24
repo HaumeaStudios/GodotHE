@@ -1760,12 +1760,9 @@ void EditorNode::_titlebar_resized() {
 	DisplayServer::get_singleton()->window_set_window_buttons_offset(Vector2i(title_bar->get_global_position().y + title_bar->get_size().y / 2, title_bar->get_global_position().y + title_bar->get_size().y / 2), DisplayServerEnums::MAIN_WINDOW_ID);
 	const Vector3i &margin = DisplayServer::get_singleton()->window_get_safe_title_margins(DisplayServerEnums::MAIN_WINDOW_ID);
 	if (left_menu_spacer) {
-		int w = (gui_base->is_layout_rtl()) ? margin.y : margin.x;
-		left_menu_spacer->set_custom_minimum_size(Size2(w, 0));
-	}
-	if (right_menu_spacer) {
-		int w = (gui_base->is_layout_rtl()) ? margin.x : margin.y;
-		right_menu_spacer->set_custom_minimum_size(Size2(w, 0));
+		// Not in the spacers of the menu, since the header has the logo before it and the name of the project after it.
+		const bool rtl = gui_base->is_layout_rtl();
+		header->set_window_buttons_margins(rtl ? margin.y : margin.x, rtl ? margin.x : margin.y);
 	}
 	if (title_bar) {
 		title_bar->set_custom_minimum_size(Size2(0, margin.z - title_bar->get_global_position().y));
@@ -8997,7 +8994,7 @@ EditorNode::EditorNode() {
 	title_bar = memnew(EditorTitleBar);
 #endif
 
-	EditorHeader *header = memnew(EditorHeader);
+	header = memnew(EditorHeader);
 	main_vbox->add_child(header);
 #ifndef ANDROID_ENABLED
 	header->add_menu_row(title_bar);
