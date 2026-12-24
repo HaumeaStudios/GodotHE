@@ -45,8 +45,10 @@
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/marshalls.h"
+#include "core/io/resource_saver.h"
 #include "core/os/os.h"
 #include "tests/test_macros.h"
+#include "tests/test_utils.h"
 
 namespace TestHENative {
 
@@ -208,6 +210,25 @@ static Vector<uint8_t> make_data(const Vector<uint32_t> &p_values) {
 		encode_uint32(value, data.ptrw() + at);
 	}
 	return data;
+}
+
+TEST_CASE("[Modules][GDScript] Built-in scripts are found in binary resources") {
+	Ref<GDScript> script;
+	script.instantiate();
+	script->set_source_code("extends Resource\n");
+	Ref<Resource> resource;
+	resource.instantiate();
+	resource->set_meta("script_holder", script);
+
+	for (const int flags : { int(ResourceSaver::FLAG_NONE), int(ResourceSaver::FLAG_COMPRESS) }) {
+		const String path = TestUtils::get_temp_path(flags == ResourceSaver::FLAG_COMPRESS ? "he_built_in_compressed.res" : "he_built_in.res");
+		REQUIRE(ResourceSaver::save(resource, path, flags) == OK);
+		ERR_PRINT_OFF; // The language may not be ready to compile the script.
+		const int count = HENativeCompiler::find_built_in_scripts(path).size();
+		ERR_PRINT_ON;
+		CHECK(count == 1);
+		DirAccess::remove_absolute(path);
+	}
 }
 
 TEST_CASE("[Modules][GDScript] Damaged data of native code is rejected") {
