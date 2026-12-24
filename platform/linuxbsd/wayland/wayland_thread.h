@@ -377,6 +377,7 @@ public:
 		// rid of this cleanly once we have our own CSDs.
 		struct libdecor_frame *libdecor_frame = nullptr;
 		struct libdecor_configuration *pending_libdecor_configuration = nullptr;
+		bool libdecor_hide_pending = false;
 #endif
 
 		RegistryState *registry;

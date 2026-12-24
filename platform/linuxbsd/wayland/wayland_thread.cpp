@@ -1670,12 +1670,6 @@ void WaylandThread::libdecor_frame_on_configure(struct libdecor_frame *frame, st
 	WindowState *ws = (WindowState *)user_data;
 	ERR_FAIL_NULL(ws);
 
-	if (!ws->ready && !libdecor_frame_is_visible(frame)) {
-		// libdecor only forwards this to the compositor once it knows the decoration
-		// mode, so hiding the frame right after creating the window is not enough.
-		libdecor_frame_set_visibility(frame, false);
-	}
-
 	ws->ready = true;
 
 	int width = 0;
@@ -1740,6 +1734,11 @@ void WaylandThread::libdecor_frame_on_configure(struct libdecor_frame *frame, st
 	}
 
 	window_state_update_size(ws, width, height);
+
+	if (ws->libdecor_hide_pending) {
+		ws->libdecor_hide_pending = false;
+		libdecor_frame_set_visibility(frame, false);
+	}
 
 	DEBUG_LOG_WAYLAND_THREAD(vformat("libdecor frame on configure rect %s", ws->rect));
 }
@@ -5069,7 +5068,11 @@ void WaylandThread::window_set_borderless(DisplayServerEnums::WindowID p_window_
 	}
 
 #ifdef LIBDECOR_ENABLED
-	if (ws.libdecor_frame) {
+	if (ws.libdecor_frame && !ws.ready) {
+		// Before the first configure event, libdecor doesn't know the decoration mode
+		// and some versions send an empty size, which most compositors reject.
+		ws.libdecor_hide_pending = p_borderless;
+	} else if (ws.libdecor_frame) {
 		bool visible_current = libdecor_frame_is_visible(ws.libdecor_frame);
 		bool visible_target = !p_borderless;
 
