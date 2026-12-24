@@ -18,6 +18,12 @@ if env["library_type"] == "executable":
 else:
     common_linuxbsd += ["libgodot_linuxbsd.cpp"]
 
+if env.editor_build:
+    common_linuxbsd += [
+        "editor/editor_splash_linuxbsd.cpp",
+        "editor/splash_window_linuxbsd.cpp",
+    ]
+
 if env["use_sowrap"]:
     common_linuxbsd.append("xkbcommon-so_wrap.c")
 

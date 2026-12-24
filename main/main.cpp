@@ -4070,6 +4070,11 @@ void Main::setup_boot_logo() {
 #else
 	bool show_logo = true;
 #endif
+	bool draw_logo = true;
+#if defined(TOOLS_ENABLED) && defined(LINUXBSD_ENABLED)
+	// On Wayland, drawing would show the main window next to the editor splash.
+	draw_logo = !EditorSplash::is_active();
+#endif
 
 	if (show_logo) { //boot logo!
 		const bool boot_logo_image = GLOBAL_DEF_BASIC("application/boot_splash/show_image", true);
@@ -4113,7 +4118,9 @@ void Main::setup_boot_logo() {
 #if defined(TOOLS_ENABLED) && !defined(NO_EDITOR_SPLASH)
 		boot_bg_color = GLOBAL_DEF_BASIC("application/boot_splash/bg_color", (editor || project_manager) ? boot_splash_editor_bg_color : boot_splash_bg_color);
 #endif
-		if (boot_logo.is_valid()) {
+		if (!draw_logo) {
+			RenderingServer::get_singleton()->set_default_clear_color(boot_bg_color);
+		} else if (boot_logo.is_valid()) {
 			RenderingServer::get_singleton()->set_boot_image_with_stretch(boot_logo, boot_bg_color, boot_stretch_mode, boot_logo_filter);
 
 		} else {

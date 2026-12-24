@@ -186,6 +186,7 @@ class DisplayServerX11 : public DisplayServer {
 		bool focused = true;
 		bool minimized = false;
 		bool maximized = false;
+		bool cloaked = false; // Waiting for `uncloak_windows()` to be mapped.
 		bool is_popup = false;
 		bool layered_window = false;
 		bool mpass = false;
@@ -465,6 +466,7 @@ public:
 
 	virtual DisplayServerEnums::WindowID create_sub_window(DisplayServerEnums::WindowMode p_mode, DisplayServerEnums::VSyncMode p_vsync_mode, uint32_t p_flags, const Rect2i &p_rect = Rect2i(), bool p_exclusive = false, DisplayServerEnums::WindowID p_transient_parent = DisplayServerEnums::INVALID_WINDOW_ID) override;
 	virtual void show_window(DisplayServerEnums::WindowID p_id) override;
+	void uncloak_windows();
 	virtual void delete_sub_window(DisplayServerEnums::WindowID p_id) override;
 
 	virtual DisplayServerEnums::WindowID window_get_active_popup() const override;

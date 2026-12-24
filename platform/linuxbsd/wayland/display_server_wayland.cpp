@@ -235,7 +235,7 @@ void DisplayServerWayland::_update_window_rect(const Rect2i &p_rect, DisplayServ
 	wd.rect = p_rect;
 
 #ifdef RD_ENABLED
-	if (wd.visible && rendering_context) {
+	if (wd.visible && rendering_context && !(subwindows_cloaked && p_window_id != DisplayServerEnums::MAIN_WINDOW_ID)) {
 		rendering_context->window_set_size(p_window_id, wd.rect.size.width, wd.rect.size.height);
 	}
 #endif
@@ -855,6 +855,58 @@ DisplayServerEnums::WindowID DisplayServerWayland::create_sub_window(DisplayServ
 	return id;
 }
 
+void DisplayServerWayland::uncloak_windows() {
+	MutexLock mutex_lock(wayland_thread.mutex);
+
+	// Windows are mapped with their first frame, so letting them draw is enough.
+	cloak_main_window = false;
+	suspend_state = SuspendState::NONE;
+	wayland_thread.windows_reset_frame_state();
+
+	// Compositors stack windows in the order they are mapped, so the main one goes first.
+	subwindows_cloaked = true;
+#ifdef RD_ENABLED
+	if (rendering_context) {
+		for (const KeyValue<DisplayServerEnums::WindowID, WindowData> &E : windows) {
+			if (E.key != DisplayServerEnums::MAIN_WINDOW_ID && E.value.visible) {
+				// The renderer skips windows without a size.
+				rendering_context->window_set_size(E.key, 0, 0);
+			}
+		}
+	}
+#endif
+}
+
+bool DisplayServerWayland::is_main_window_shown() const {
+	MutexLock mutex_lock(wayland_thread.mutex);
+
+	return wayland_thread.window_is_on_screen(DisplayServerEnums::MAIN_WINDOW_ID);
+}
+
+void DisplayServerWayland::uncloak_subwindows() {
+	MutexLock mutex_lock(wayland_thread.mutex);
+
+	if (!subwindows_cloaked) {
+		return;
+	}
+	subwindows_cloaked = false;
+
+	for (const KeyValue<DisplayServerEnums::WindowID, WindowData> &E : windows) {
+		if (E.key == DisplayServerEnums::MAIN_WINDOW_ID || !E.value.visible) {
+			continue;
+		}
+#ifdef RD_ENABLED
+		if (rendering_context) {
+			rendering_context->window_set_size(E.key, E.value.rect.size.width, E.value.rect.size.height);
+		}
+#endif
+		// Compositors ignore a parent that was not mapped yet.
+		if (windows.has(E.value.parent_id) && !window_get_flag(DisplayServerEnums::WINDOW_FLAG_POPUP_WM_HINT, E.key)) {
+			wayland_thread.window_set_parent(E.key, E.value.parent_id);
+		}
+	}
+}
+
 void DisplayServerWayland::show_window(DisplayServerEnums::WindowID p_window_id) {
 	MutexLock mutex_lock(wayland_thread.mutex);
 
@@ -1206,6 +1258,7 @@ void DisplayServerWayland::gl_window_make_current(DisplayServerEnums::WindowID p
 #ifdef GLES3_ENABLED
 	if (egl_manager) {
 		egl_manager->window_make_current(p_window_id);
+		gl_current_window = p_window_id;
 	}
 #endif
 }
@@ -1414,6 +1467,10 @@ bool DisplayServerWayland::window_is_focused(DisplayServerEnums::WindowID p_wind
 bool DisplayServerWayland::window_can_draw(DisplayServerEnums::WindowID p_window_id) const {
 	MutexLock mutex_lock(wayland_thread.mutex);
 
+	if (cloak_main_window) {
+		return false;
+	}
+
 	uint64_t last_frame_time = wayland_thread.window_get_last_frame_time(p_window_id);
 	uint64_t time_since_frame = OS::get_singleton()->get_ticks_usec() - last_frame_time;
 
@@ -1429,7 +1486,7 @@ bool DisplayServerWayland::window_can_draw(DisplayServerEnums::WindowID p_window
 }
 
 bool DisplayServerWayland::can_any_window_draw() const {
-	return suspend_state == SuspendState::NONE;
+	return !cloak_main_window && suspend_state == SuspendState::NONE;
 }
 
 void DisplayServerWayland::window_set_ime_active(const bool p_active, DisplayServerEnums::WindowID p_window_id) {
@@ -2153,6 +2210,11 @@ void DisplayServerWayland::process_events() {
 
 	switch (suspend_state) {
 		case SuspendState::NONE: {
+			if (cloak_main_window) {
+				// Nothing is drawn yet, so there are no frames to wait for.
+				break;
+			}
+
 			bool emulate_vsync = false;
 			for (KeyValue<DisplayServerEnums::WindowID, WindowData> &pair : windows) {
 				if (pair.value.emulate_vsync) {
@@ -2243,7 +2305,7 @@ void DisplayServerWayland::release_rendering_thread() {
 
 void DisplayServerWayland::swap_buffers() {
 #ifdef GLES3_ENABLED
-	if (egl_manager) {
+	if (egl_manager && !(subwindows_cloaked && gl_current_window != DisplayServerEnums::MAIN_WINDOW_ID)) {
 		egl_manager->swap_buffers();
 	}
 #endif

@@ -6269,6 +6269,19 @@ uint64_t WaylandThread::window_get_last_frame_time(DisplayServerEnums::WindowID 
 	return windows[p_window_id].last_frame_time;
 }
 
+void WaylandThread::windows_reset_frame_state() {
+	const uint64_t now = OS::get_singleton()->get_ticks_usec();
+	for (KeyValue<DisplayServerEnums::WindowID, WindowState> &E : windows) {
+		E.value.last_frame_time = now;
+		E.value.suspended = false;
+	}
+}
+
+bool WaylandThread::window_is_on_screen(DisplayServerEnums::WindowID p_window_id) const {
+	ERR_FAIL_COND_V(!windows.has(p_window_id), false);
+	return !windows[p_window_id].wl_outputs.is_empty();
+}
+
 bool WaylandThread::window_is_suspended(DisplayServerEnums::WindowID p_window_id) const {
 	ERR_FAIL_COND_V(!windows.has(p_window_id), false);
 	return windows[p_window_id].suspended;

@@ -1389,6 +1389,8 @@ public:
 	void main_loop_callback();
 
 	uint64_t window_get_last_frame_time(DisplayServerEnums::WindowID p_window_id) const;
+	void windows_reset_frame_state();
+	bool window_is_on_screen(DisplayServerEnums::WindowID p_window_id) const;
 	bool window_is_suspended(DisplayServerEnums::WindowID p_window_id) const;
 	bool is_suspended() const;
 

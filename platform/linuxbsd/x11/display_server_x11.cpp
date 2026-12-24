@@ -2010,10 +2010,48 @@ DisplayServerEnums::WindowID DisplayServerX11::create_sub_window(DisplayServerEn
 	return id;
 }
 
+void DisplayServerX11::uncloak_windows() {
+	_THREAD_SAFE_METHOD_
+
+	cloak_main_window = false;
+	// The main window is always the first one.
+	for (KeyValue<DisplayServerEnums::WindowID, WindowData> &E : windows) {
+		if (!E.value.cloaked) {
+			continue;
+		}
+		E.value.cloaked = false;
+		const Size2i old_size = E.value.size;
+		const bool resizes = E.value.maximized || E.value.fullscreen;
+		show_window(E.key);
+
+		// Get the final size before the first frame. Give up after 0.2s, some window managers ignore the mode.
+		for (int attempt = 0; resizes && attempt < 20; attempt++) {
+			XWindowAttributes xwa;
+			XSync(x11_display, False);
+			XGetWindowAttributes(x11_display, E.value.x11_window, &xwa);
+			if (Size2i(xwa.width, xwa.height) != old_size) {
+				XEvent event = {};
+				event.xconfigure.window = E.value.x11_window;
+				event.xany.window = E.value.x11_window;
+				event.xconfigure.width = xwa.width;
+				event.xconfigure.height = xwa.height;
+				_window_changed(&event);
+				break;
+			}
+			OS::get_singleton()->delay_usec(10'000);
+		}
+	}
+}
+
 void DisplayServerX11::show_window(DisplayServerEnums::WindowID p_id) {
 	_THREAD_SAFE_METHOD_
 
 	WindowData &wd = windows[p_id];
+	if (cloak_main_window) {
+		wd.cloaked = true;
+		return;
+	}
+
 	popup_open(p_id);
 
 	DEBUG_LOG_X11("show_window: %lu (%u) \n", wd.x11_window, p_id);
@@ -3039,6 +3077,12 @@ void DisplayServerX11::_set_wm_maximized(DisplayServerEnums::WindowID p_window, 
 	ERR_FAIL_COND(!windows.has(p_window));
 	WindowData &wd = windows[p_window];
 
+	if (wd.cloaked) {
+		// Applied by `show_window()`.
+		wd.maximized = p_enabled;
+		return;
+	}
+
 	// Using EWMH -- Extended Window Manager Hints
 	XEvent xev;
 	Atom wm_state = XInternAtom(x11_display, "_NET_WM_STATE", False);
@@ -3332,7 +3376,7 @@ DisplayServerEnums::WindowMode DisplayServerX11::window_get_mode(DisplayServerEn
 		return DisplayServerEnums::WINDOW_MODE_FULLSCREEN;
 	}
 
-	if (_window_maximize_check(p_window, "_NET_WM_STATE")) {
+	if (wd.cloaked ? wd.maximized : _window_maximize_check(p_window, "_NET_WM_STATE")) {
 		return DisplayServerEnums::WINDOW_MODE_MAXIMIZED;
 	}
 
@@ -3536,12 +3580,19 @@ bool DisplayServerX11::window_is_focused(DisplayServerEnums::WindowID p_window) 
 }
 
 bool DisplayServerX11::window_can_draw(DisplayServerEnums::WindowID p_window) const {
+	if (cloak_main_window) {
+		return false;
+	}
 	//this seems to be all that is provided by X11
 	return window_get_mode(p_window) != DisplayServerEnums::WINDOW_MODE_MINIMIZED;
 }
 
 bool DisplayServerX11::can_any_window_draw() const {
 	_THREAD_SAFE_METHOD_
+
+	if (cloak_main_window) {
+		return false;
+	}
 
 	for (const KeyValue<DisplayServerEnums::WindowID, WindowData> &E : windows) {
 		if (window_get_mode(E.key) != DisplayServerEnums::WINDOW_MODE_MINIMIZED) {
