@@ -235,6 +235,8 @@ private:
 		EmbeddedProcessMacOS *process = nullptr;
 		WindowData *wd = nullptr;
 		CALayer *layer_host = nil;
+		Rect2i cutout;
+		Size2i cutout_window_size;
 	};
 	HashMap<ProcessID, EmbeddedProcessData> embedded_processes;
 #endif
@@ -414,6 +416,7 @@ public:
 	virtual void enable_for_stealing_focus(ProcessID pid) override;
 #ifdef TOOLS_ENABLED
 	Error embed_process_update(DisplayServerEnums::WindowID p_window, EmbeddedProcessMacOS *p_process);
+	virtual void embed_process_set_cutout(ProcessID p_pid, const Rect2i &p_rect, int p_radius) override;
 	virtual Error request_close_embedded_process(ProcessID p_pid) override;
 	virtual Error remove_embedded_process(ProcessID p_pid) override;
 #endif

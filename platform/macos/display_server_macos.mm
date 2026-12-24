@@ -3285,6 +3285,50 @@ Error DisplayServerMacOS::embed_process_update(DisplayServerEnums::WindowID p_wi
 	return OK;
 }
 
+void DisplayServerMacOS::embed_process_set_cutout(ProcessID p_pid, const Rect2i &p_rect, int p_radius) {
+	_THREAD_SAFE_METHOD_
+
+	EmbeddedProcessData *ed = embedded_processes.getptr(p_pid);
+	if (!ed) {
+		return;
+	}
+
+	// Relative to the embedded game.
+	const Rect2i game_rect = ed->process->get_screen_embedded_window_rect();
+	Rect2i cutout;
+	if (p_rect.has_area()) {
+		cutout = Rect2i(p_rect.position - window_get_position(DisplayServerEnums::MAIN_WINDOW_ID) - game_rect.position, p_rect.size);
+		if (!cutout.intersects(Rect2i(Point2i(), game_rect.size))) {
+			cutout = Rect2i();
+		}
+	}
+	if (cutout == ed->cutout && (cutout == Rect2i() || game_rect.size == ed->cutout_window_size)) {
+		return;
+	}
+	ed->cutout = cutout;
+	ed->cutout_window_size = game_rect.size;
+
+	[CATransaction begin];
+	[CATransaction setDisableActions:YES];
+	if (cutout == Rect2i()) {
+		ed->layer_host.mask = nil;
+	} else {
+		// The game hangs down from the origin of its layer, and the Y axis points up.
+		const CGFloat scale = screen_get_max_scale();
+		const CGRect hole = CGRectMake(cutout.position.x / scale, -cutout.get_end().y / scale, cutout.size.x / scale, cutout.size.y / scale);
+		const CGFloat radius = MIN(p_radius / scale, MIN(hole.size.width, hole.size.height) / 2);
+		CGMutablePathRef path = CGPathCreateMutable();
+		CGPathAddRect(path, nullptr, CGRectMake(0, -game_rect.size.y / scale, game_rect.size.x / scale, game_rect.size.y / scale));
+		CGPathAddRoundedRect(path, nullptr, hole, radius, radius);
+		CAShapeLayer *mask = [CAShapeLayer layer];
+		mask.fillRule = kCAFillRuleEvenOdd;
+		mask.path = path;
+		CGPathRelease(path);
+		ed->layer_host.mask = mask;
+	}
+	[CATransaction commit];
+}
+
 Error DisplayServerMacOS::request_close_embedded_process(ProcessID p_pid) {
 	return OK;
 }
