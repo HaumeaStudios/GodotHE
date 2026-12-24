@@ -28,8 +28,6 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "he_mcp_ops.h"
-
 #include "core/config/project_settings.h"
 #include "core/core_bind.h"
 #include "core/math/random_number_generator.h"
@@ -37,6 +35,7 @@
 #include "core/object/script_language.h"
 #include "editor/editor_undo_redo_manager.h"
 #include "editor/file_system/editor_file_system.h"
+#include "editor/mcp/he_mcp_ops.h"
 #include "scene/2d/node_2d.h"
 #include "scene/3d/node_3d.h"
 #include "scene/3d/skeleton_3d.h"

@@ -28,10 +28,9 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "he_mcp_ops.h"
-
 #include "core/os/os.h"
 #include "editor/debugger/script_editor_debugger.h"
+#include "editor/mcp/he_mcp_ops.h"
 #include "scene/main/scene_tree.h"
 
 // Asks the running game, see HEMCPGame.

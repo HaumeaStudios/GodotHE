@@ -28,8 +28,6 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "he_mcp_ops.h"
-
 #include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
 #include "core/object/class_db.h"
@@ -37,6 +35,7 @@
 #include "editor/editor_interface.h"
 #include "editor/editor_node.h"
 #include "editor/editor_undo_redo_manager.h"
+#include "editor/mcp/he_mcp_ops.h"
 #include "editor/script/script_editor_plugin.h"
 #include "scene/2d/camera_2d.h"
 #include "scene/3d/camera_3d.h"

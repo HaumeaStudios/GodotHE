@@ -409,6 +409,7 @@
 /platform/linuxbsd/**/*.py                    @godotengine/linux-bsd @godotengine/buildsystem
 /platform/linuxbsd/**/SCsub                   @godotengine/linux-bsd @godotengine/buildsystem
 /platform/linuxbsd/doc_classes/               @godotengine/linux-bsd @godotengine/documentation
+/platform/linuxbsd/editor/                    @godotengine/linux-bsd @godotengine/editor
 /platform/macos/                              @godotengine/macos
 /platform/macos/**/*.py                       @godotengine/macos @godotengine/buildsystem
 /platform/macos/**/SCsub                      @godotengine/macos @godotengine/buildsystem
@@ -518,6 +519,7 @@
 /tests/**/*.py                                @godotengine/tests @godotengine/buildsystem
 /tests/**/SConstruct                          @godotengine/tests @godotengine/buildsystem
 /tests/**/SCsub                               @godotengine/tests @godotengine/buildsystem
+/tests/editor/                                @godotengine/tests @godotengine/editor
 
 # Thirdparty
 

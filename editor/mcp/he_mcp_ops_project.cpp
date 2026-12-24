@@ -28,8 +28,6 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "he_mcp_ops.h"
-
 #include "core/config/project_settings.h"
 #include "core/core_constants.h"
 #include "core/input/input_event.h"
@@ -52,6 +50,7 @@
 #include "editor/editor_undo_redo_manager.h"
 #include "editor/file_system/editor_file_system.h"
 #include "editor/file_system/editor_paths.h"
+#include "editor/mcp/he_mcp_ops.h"
 #include "editor/plugins/editor_plugin.h"
 #include "editor/scene/3d/node_3d_editor_plugin.h"
 #include "editor/script/script_editor_plugin.h"

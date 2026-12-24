@@ -28,11 +28,10 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "he_mcp_ops.h"
-
 #include "core/io/file_access.h"
 #include "core/object/class_db.h"
 #include "editor/editor_undo_redo_manager.h"
+#include "editor/mcp/he_mcp_ops.h"
 #include "scene/2d/navigation/navigation_region_2d.h"
 #include "scene/2d/node_2d.h"
 #include "scene/3d/navigation/navigation_region_3d.h"
