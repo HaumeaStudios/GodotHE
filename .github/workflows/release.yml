@@ -240,8 +240,8 @@ jobs:
               build arch=x86_64 simulator=yes accesskit=yes
               ;;
             visionos)
+              # Godot 4.8 doesn't compile for the simulator of visionOS.
               build arch=arm64
-              build arch=arm64 simulator=yes
               ;;
           esac
           mkdir out
