@@ -1253,13 +1253,14 @@ struct HEToolMSVC : public HEBuildTool {
 	virtual void compile(const Vector<String> &p_files, int p_variant) override {
 		// Command lines have a limit of characters.
 		if (_write_text(dir.path_join("files.rsp"), String(".c\r\n").join(p_files) + ".c\r\n") == OK) {
-			run_script("compile.bat", vformat("cl %s %s @files.rsp\r\n", FLAGS[p_variant], symbols ? "/Z7" : ""));
+			run_script("compile.bat", vformat("cl.exe %s %s @files.rsp\r\n", FLAGS[p_variant], symbols ? "/Z7" : ""));
 		}
 	}
 
 	virtual bool link(const Vector<String> &p_files) override {
-		String script = vformat("cl %s library.c\r\nif errorlevel 1 exit /b 1\r\n", FLAGS[0]);
-		script += "link /nologo /DLL /NOENTRY /NODEFAULTLIB /OPT:REF /OPT:ICF /Brepro /OUT:library.dll library.obj chkstk.obj @objects.rsp";
+		// With the extension, since `link` would be this script.
+		String script = vformat("cl.exe %s library.c\r\nif errorlevel 1 exit /b 1\r\n", FLAGS[0]);
+		script += "link.exe /nologo /DLL /NOENTRY /NODEFAULTLIB /OPT:REF /OPT:ICF /Brepro /OUT:library.dll library.obj chkstk.obj @objects.rsp";
 		if (symbols) {
 			script += vformat(" /DEBUG:FULL /PDB:library.symbols /PDBALTPATH:%s.pdb", symbols_name);
 		}
