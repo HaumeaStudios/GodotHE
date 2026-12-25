@@ -98,6 +98,7 @@ class BundleEnvironment(dict[str, object]):
 
 def generate_bundle(platform, target):
     sys.path[:0] = [ROOT, os.path.join(ROOT, "platform", platform)]
+    __import__("methods")  # Has to be first, since it and `platform_methods` import each other.
     builders = __import__(f"platform_{platform}_builders")
     builders.generate_bundle(None, None, BundleEnvironment(platform, target))
 
