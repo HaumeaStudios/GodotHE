@@ -266,7 +266,21 @@ Vector2i DisplayServerWindows::_get_screen_expand_offset(int p_screen) const {
 	}
 }
 
+bool DisplayServerWindows::_is_foreground_process() const {
+	// Windows can activate a window inside its own thread while another application keeps the foreground,
+	// so the focus state of the windows is not enough.
+	DWORD process_id = 0;
+	GetWindowThreadProcessId(GetForegroundWindow(), &process_id);
+	return process_id == GetCurrentProcessId();
+}
+
 void DisplayServerWindows::_set_mouse_mode_impl(DisplayServerEnums::MouseMode p_mode) {
+	const bool grab = p_mode == DisplayServerEnums::MOUSE_MODE_CAPTURED || p_mode == DisplayServerEnums::MOUSE_MODE_CONFINED || p_mode == DisplayServerEnums::MOUSE_MODE_CONFINED_HIDDEN;
+	if (grab && !_is_foreground_process()) {
+		// Don't take the mouse from another application. The mode is applied when a window is activated.
+		return;
+	}
+
 	if (p_mode == DisplayServerEnums::MOUSE_MODE_HIDDEN || p_mode == DisplayServerEnums::MOUSE_MODE_CAPTURED || p_mode == DisplayServerEnums::MOUSE_MODE_CONFINED_HIDDEN) {
 		// Hide cursor before moving.
 		if (hCursor == nullptr) {
@@ -4486,7 +4500,7 @@ Vector2 DisplayServerWindows::_get_raw_mouse_motion(const RAWINPUT &p_raw, Displ
 }
 
 void DisplayServerWindows::_process_raw_mouse_motion(const Vector2 &p_relative, bool p_left_button_down, DisplayServerEnums::WindowID p_window_id) {
-	if (p_relative == Vector2()) {
+	if (p_relative == Vector2() || !_is_foreground_process()) {
 		return;
 	}
 
@@ -6167,7 +6181,7 @@ LRESULT DisplayServerWindows::WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARA
 					windows[window_id].last_pen_inverted = inverted;
 
 					// Don't calculate relative mouse movement if we don't have focus in CAPTURED mode.
-					if (!windows[window_id].window_focused && mouse_mode == DisplayServerEnums::MOUSE_MODE_CAPTURED) {
+					if ((!windows[window_id].window_focused || !_is_foreground_process()) && mouse_mode == DisplayServerEnums::MOUSE_MODE_CAPTURED) {
 						break;
 					}
 
@@ -6421,7 +6435,7 @@ LRESULT DisplayServerWindows::WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARA
 			}
 
 			// Don't calculate relative mouse movement if we don't have focus in CAPTURED mode.
-			if (!windows[window_id].window_focused && mouse_mode == DisplayServerEnums::MOUSE_MODE_CAPTURED) {
+			if ((!windows[window_id].window_focused || !_is_foreground_process()) && mouse_mode == DisplayServerEnums::MOUSE_MODE_CAPTURED) {
 				break;
 			}
 
@@ -6554,7 +6568,7 @@ LRESULT DisplayServerWindows::WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARA
 			}
 
 			// Don't calculate relative mouse movement if we don't have focus in CAPTURED mode.
-			if (!windows[window_id].window_focused && mouse_mode == DisplayServerEnums::MOUSE_MODE_CAPTURED) {
+			if ((!windows[window_id].window_focused || !_is_foreground_process()) && mouse_mode == DisplayServerEnums::MOUSE_MODE_CAPTURED) {
 				break;
 			}
 
@@ -6981,7 +6995,7 @@ LRESULT DisplayServerWindows::WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARA
 				}
 
 				// Update cursor clip region after window rect has changed.
-				if (mouse_mode == DisplayServerEnums::MOUSE_MODE_CAPTURED || mouse_mode == DisplayServerEnums::MOUSE_MODE_CONFINED || mouse_mode == DisplayServerEnums::MOUSE_MODE_CONFINED_HIDDEN) {
+				if (_is_foreground_process() && (mouse_mode == DisplayServerEnums::MOUSE_MODE_CAPTURED || mouse_mode == DisplayServerEnums::MOUSE_MODE_CONFINED || mouse_mode == DisplayServerEnums::MOUSE_MODE_CONFINED_HIDDEN)) {
 					RECT crect;
 					GetClientRect(window.hWnd, &crect);
 					crect.right -= off.x;

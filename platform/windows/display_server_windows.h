@@ -516,6 +516,7 @@ class DisplayServerWindows : public DisplayServer {
 
 	void _update_real_mouse_position(DisplayServerEnums::WindowID p_window);
 
+	bool _is_foreground_process() const;
 	void _set_mouse_mode_impl(DisplayServerEnums::MouseMode p_mode);
 	DisplayServerEnums::WindowID _get_focused_window_or_popup() const;
 	void _register_raw_input_devices(DisplayServerEnums::WindowID p_target_window);
