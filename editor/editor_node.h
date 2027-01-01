@@ -164,6 +164,7 @@ public:
 		SCENE_UNDO,
 		SCENE_REDO,
 		SCENE_RELOAD_SAVED_SCENE,
+		SCENE_RESTORE_BACKUP,
 		SCENE_CLOSE,
 		SCENE_CLOSE_ALL,
 		SCENE_QUIT,
@@ -180,6 +181,7 @@ public:
 		PROJECT_SETUP_ANDROID_BUILD,
 		PROJECT_OPEN_USER_DATA_FOLDER,
 		PROJECT_DOWNLOAD_SOURCE, // Web editor only
+		PROJECT_RESTORE_SETTINGS_BACKUP,
 		PROJECT_RELOAD_CURRENT_PROJECT,
 		PROJECT_QUIT_TO_PROJECT_MANAGER,
 
@@ -446,10 +448,7 @@ private:
 
 	EditorBottomPanel *bottom_panel = nullptr;
 
-	Tree *disk_changed_list = nullptr;
-	HashSet<String> disk_changed_scenes;
-	bool disk_changed_project = false;
-	ConfirmationDialog *disk_changed = nullptr;
+	bool external_changes_pending = false;
 	ConfirmationDialog *project_data_missing = nullptr;
 
 	bool scene_distraction_free = false;
@@ -585,6 +584,7 @@ private:
 	void _tool_menu_option(int p_idx);
 	void _export_as_menu_option(int p_idx);
 	void _update_file_menu_opened();
+	void _update_project_menu_opened();
 	void _palette_quick_open_dialog();
 	void _clear_cache_confirmed();
 
@@ -714,9 +714,14 @@ private:
 
 	void _resources_changed(const Vector<String> &p_resources);
 	void _scan_external_changes();
-	void _reload_modified_scenes();
+	void _reload_external_changes();
+	void _reload_modified_scenes(const String &p_discard_path = String());
 	void _reload_project_settings();
-	void _resave_externally_modified_scenes(String p_str);
+	bool _can_load_scene(const String &p_path);
+	bool _backup_scene(int p_idx);
+	bool _backup_resource(const Ref<Resource> &p_resource);
+	bool _backup_project_settings();
+	void _finish_backup(const String &p_path, const String &p_backup);
 
 	void _feature_profile_changed();
 	bool _is_class_editor_disabled_by_feature_profile(const StringName &p_class);
@@ -774,6 +779,8 @@ public:
 
 	bool call_build();
 	void scan_external_changes() { _scan_external_changes(); }
+	// Brings back the version of the file that was in the editor before it was reloaded from disk.
+	void restore_backup(const String &p_path);
 	bool has_scene_modifications_to_restore() const { return !scenes_modification_table.is_empty(); }
 	void call_run_scene(const String &p_scene, Vector<String> &r_args);
 

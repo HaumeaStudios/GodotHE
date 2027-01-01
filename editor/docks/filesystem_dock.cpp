@@ -50,6 +50,7 @@
 #include "editor/editor_string_names.h"
 #include "editor/editor_undo_redo_manager.h"
 #include "editor/file_system/dependency_editor.h"
+#include "editor/file_system/he_backups.h"
 #include "editor/gui/create_dialog.h"
 #include "editor/gui/directory_create_dialog.h"
 #include "editor/gui/editor_dir_dialog.h"
@@ -2707,6 +2708,12 @@ void FileSystemDock::_file_option(int p_option, const Vector<String> &p_selected
 			}
 		} break;
 
+		case FILE_MENU_RESTORE_BACKUP: {
+			if (p_selected.size() == 1) {
+				EditorNode::get_singleton()->restore_backup(p_selected[0]);
+			}
+		} break;
+
 		case FILE_MENU_DUPLICATE: {
 			if (p_selected.size() != 1 || p_selected[0] == "res://") {
 				return;
@@ -3621,6 +3628,9 @@ void FileSystemDock::_file_and_folders_fill_popup(PopupMenu *p_popup, const Vect
 		if (root_path_not_selected) {
 			p_popup->add_icon_shortcut(get_editor_theme_icon(SNAME("Rename")), ED_GET_SHORTCUT("filesystem_dock/rename"), FILE_MENU_RENAME);
 			p_popup->add_icon_shortcut(get_editor_theme_icon(SNAME("Duplicate")), ED_GET_SHORTCUT("filesystem_dock/duplicate"), FILE_MENU_DUPLICATE);
+			if (HEBackups::has_backup(p_paths[0])) {
+				p_popup->add_shortcut(ED_GET_SHORTCUT("editor/restore_backup"), FILE_MENU_RESTORE_BACKUP);
+			}
 		}
 	}
 

@@ -83,6 +83,7 @@
 #include "editor/export/register_exporters.h"
 #include "editor/file_system/dependency_editor.h"
 #include "editor/file_system/editor_paths.h"
+#include "editor/file_system/he_backups.h"
 #include "editor/git/he_git_dock.h"
 #include "editor/gui/editor_about.h"
 #include "editor/gui/editor_bottom_panel.h"
@@ -957,6 +958,10 @@ void EditorNode::_notification(int p_what) {
 		} break;
 
 		case NOTIFICATION_PROCESS: {
+			if (external_changes_pending) {
+				_reload_external_changes();
+			}
+
 			if (editor_data.is_scene_changed(-1)) {
 				scene_tabs->update_scene_tabs();
 			}
@@ -1399,7 +1404,13 @@ void EditorNode::_resources_changed(const Vector<String> &p_resources) {
 
 	if (changed.size()) {
 		for (Ref<Resource> &res : changed) {
+			// Scripts, shaders and scenes are saved by their editors, when they have changes.
+			const bool has_own_editor = Object::cast_to<Script>(*res) || Object::cast_to<Shader>(*res) || Object::cast_to<ShaderInclude>(*res) || Object::cast_to<PackedScene>(*res) || ScriptEditor::get_singleton()->get_script_container()->get_resource_editor(res);
+			if (!has_own_editor && res->is_edited() && !_backup_resource(res)) {
+				continue;
+			}
 			res->reload_from_file();
+			res->set_edited(false);
 		}
 	}
 }
@@ -1665,71 +1676,177 @@ void EditorNode::_remove_lock_file() {
 }
 
 void EditorNode::_scan_external_changes() {
-	disk_changed_list->clear();
-	TreeItem *r = disk_changed_list->create_item();
-	disk_changed_list->set_hide_root(true);
-	bool need_reload = false;
+	// Wait for the scan that starts at the same time, so the new assets used by the scenes are already imported.
+	external_changes_pending = true;
+}
 
-	disk_changed_scenes.clear();
-	disk_changed_project = false;
-
-	// Check if any edited scene has changed.
-	for (int i = 0; i < editor_data.get_edited_scene_count(); i++) {
-		Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_RESOURCES);
-
-		const String scene_path = editor_data.get_scene_path(i);
-
-		if (scene_path == "" || !da->file_exists(scene_path)) {
-			continue;
-		}
-
-		uint64_t last_date = editor_data.get_scene_modified_time(i);
-		uint64_t date = FileAccess::get_modified_time(scene_path);
-
-		if (date > last_date) {
-			TreeItem *ti = disk_changed_list->create_item(r);
-			ti->set_text(0, scene_path.get_file());
-			need_reload = true;
-			disk_changed_scenes.insert(scene_path);
-		}
+void EditorNode::_reload_external_changes() {
+	if (EditorFileSystem::get_singleton()->is_scanning() || EditorFileSystem::get_singleton()->is_importing() || progress_dialog->has_tasks()) {
+		return;
 	}
+	external_changes_pending = false;
 
-	String project_settings_path = ProjectSettings::get_singleton()->get_resource_path().path_join("project.godot");
-	if (FileAccess::get_modified_time(project_settings_path) > ProjectSettings::get_singleton()->get_last_saved_time()) {
-		TreeItem *ti = disk_changed_list->create_item(r);
-		ti->set_text(0, "project.godot");
-		need_reload = true;
-		disk_changed_project = true;
-	}
+	_reload_modified_scenes();
 
-	if (need_reload) {
-		callable_mp((Window *)disk_changed, &Window::popup_centered_ratio).call_deferred(0.3);
+	const String project_settings_path = ProjectSettings::get_singleton()->get_resource_path().path_join("project.godot");
+	if (FileAccess::exists(project_settings_path) && FileAccess::get_modified_time(project_settings_path) > ProjectSettings::get_singleton()->get_last_saved_time()) {
+		if (project_settings_editor->has_unsaved_changes()) {
+			_backup_project_settings();
+		}
+		_reload_project_settings();
 	}
 }
 
-void EditorNode::_resave_externally_modified_scenes(String p_str) {
-	save_scene_list(disk_changed_scenes);
+static void _reset_animation_mixers(Node *p_node, List<Pair<AnimationMixer *, Ref<AnimatedValuesBackup>>> *r_anim_backups);
 
-	if (disk_changed_project) {
-		ProjectSettings::get_singleton()->save();
+bool EditorNode::_backup_scene(int p_idx) {
+	Node *scene = editor_data.get_edited_scene_root(p_idx);
+	ERR_FAIL_NULL_V(scene, false);
+	const String path = editor_data.get_scene_path(p_idx);
+	const String backup = HEBackups::prepare(path);
+	ERR_FAIL_COND_V(backup.is_empty(), false);
+
+	// Same steps as when saving the scene, but without touching its file nor its shared resource.
+	scene->propagate_notification(NOTIFICATION_EDITOR_PRE_SAVE);
+	editor_data.apply_changes_in_editors();
+	List<Pair<AnimationMixer *, Ref<AnimatedValuesBackup>>> anim_backups;
+	_reset_animation_mixers(scene, &anim_backups);
+
+	Ref<PackedScene> packed_scene;
+	packed_scene.instantiate();
+	Error err = packed_scene->pack(scene);
+	if (err == OK) {
+		err = ResourceSaver::save(packed_scene, backup);
 	}
 
-	disk_changed->hide();
+	for (Pair<AnimationMixer *, Ref<AnimatedValuesBackup>> &E : anim_backups) {
+		E.first->restore(E.second);
+	}
+	scene->propagate_notification(NOTIFICATION_EDITOR_POST_SAVE);
+
+	ERR_FAIL_COND_V_MSG(err != OK, false, vformat("Can't write the backup of \"%s\".", path));
+	_finish_backup(path, backup);
+	return true;
 }
 
-void EditorNode::_reload_modified_scenes() {
+bool EditorNode::_backup_resource(const Ref<Resource> &p_resource) {
+	const String path = p_resource->get_path();
+	const String backup = HEBackups::prepare(path);
+	ERR_FAIL_COND_V(backup.is_empty(), false);
+	ERR_FAIL_COND_V_MSG(ResourceSaver::save(p_resource, backup) != OK, false, vformat("Can't write the backup of \"%s\".", path));
+	_finish_backup(path, backup);
+	return true;
+}
+
+void EditorNode::_finish_backup(const String &p_path, const String &p_backup) {
+	const ResourceUID::ID uid = ResourceLoader::get_resource_uid(p_path);
+	if (uid != ResourceUID::INVALID_ID) {
+		ResourceSaver::set_uid(p_backup, uid);
+	}
+	HEBackups::prune(p_path);
+}
+
+bool EditorNode::_backup_project_settings() {
+	const String path = ProjectSettings::get_singleton()->get_resource_path().path_join("project.godot");
+	const String backup = HEBackups::prepare(path);
+	ERR_FAIL_COND_V(backup.is_empty(), false);
+	ERR_FAIL_COND_V_MSG(ProjectSettings::get_singleton()->save_custom(backup) != OK, false, "Can't write the backup of the project settings.");
+	HEBackups::prune(path);
+	return true;
+}
+
+bool EditorNode::_can_load_scene(const String &p_path) {
+	dependency_errors.clear();
+	const Ref<PackedScene> scene = ResourceLoader::load(p_path, "", ResourceFormatLoader::CACHE_MODE_IGNORE);
+	const bool valid = scene.is_valid() && dependency_errors.is_empty() && scene->can_instantiate();
+	dependency_errors.clear();
+	return valid;
+}
+
+void EditorNode::restore_backup(const String &p_path) {
+	if (ProgressDialog::defer_call(callable_mp(this, &EditorNode::restore_backup).bind(p_path))) {
+		return;
+	}
+
+	const String backup = HEBackups::get_latest(p_path);
+	if (backup.is_empty()) {
+		return;
+	}
+	const bool is_project = p_path == ProjectSettings::get_singleton()->get_resource_path().path_join("project.godot");
+	const int scene_idx = is_project ? -1 : editor_data.get_edited_scene_from_path(p_path);
+
+	// Read it first, since making room for the version being replaced can remove it.
+	const PackedByteArray contents = FileAccess::get_file_as_bytes(backup);
+
+	// Keep the version being replaced, so restoring again goes back to it.
+	if (FileAccess::exists(p_path) && !HEBackups::save_copy(p_path)) {
+		return;
+	}
+	if (is_project) {
+		if (project_settings_editor->has_unsaved_changes() && !_backup_project_settings()) {
+			return;
+		}
+	} else if (scene_idx >= 0) {
+		if (is_scene_unsaved(scene_idx) && !_backup_scene(scene_idx)) {
+			return;
+		}
+	} else if (!ScriptEditor::get_singleton()->get_script_container()->prepare_restore(p_path) || !ShaderEditorPlugin::get_singleton()->get_shader_container()->prepare_restore(p_path)) {
+		return;
+	}
+
+	{
+		Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE);
+		if (f.is_null() || !f->store_buffer(contents)) {
+			show_warning(vformat(TTR("Can't write the file \"%s\"."), p_path));
+			return;
+		}
+	}
+	DirAccess::remove_absolute(backup);
+
+	if (is_project) {
+		_reload_project_settings();
+		return;
+	}
+	if (scene_idx >= 0) {
+		editor_data.set_scene_modified_time(scene_idx, 0);
+		// The unsaved changes are already in the backups.
+		_reload_modified_scenes(p_path);
+	} else {
+		ScriptEditor::get_singleton()->reload_open_files();
+		ShaderEditorPlugin::get_singleton()->get_shader_container()->reload_open_files();
+		const Ref<Resource> resource = ResourceCache::get_ref(p_path);
+		if (resource.is_valid() && !Object::cast_to<Script>(*resource) && !Object::cast_to<PackedScene>(*resource)) {
+			resource->reload_from_file();
+			resource->set_edited(false);
+		}
+	}
+	EditorFileSystem::get_singleton()->update_file(p_path);
+}
+
+void EditorNode::_reload_modified_scenes(const String &p_discard_path) {
 	int current_idx = editor_data.get_edited_scene();
+	bool reloaded = false;
 
 	for (int i = 0; i < editor_data.get_edited_scene_count(); i++) {
-		if (editor_data.get_scene_path(i) == "") {
+		const String filename = editor_data.get_scene_path(i);
+		if (filename.is_empty() || !FileAccess::exists(filename)) {
 			continue;
 		}
 
 		uint64_t last_date = editor_data.get_scene_modified_time(i);
-		uint64_t date = FileAccess::get_modified_time(editor_data.get_scene_path(i));
+		uint64_t date = FileAccess::get_modified_time(filename);
 
 		if (date > last_date) {
-			String filename = editor_data.get_scene_path(i);
+			// Another program can still be writing the scene, or the files it uses. Keep the open one and try again later.
+			if (!_can_load_scene(filename)) {
+				WARN_PRINT(vformat("The scene \"%s\" changed on disk, but it can't be loaded. It will be reloaded when it can.", filename));
+				continue;
+			}
+			if (filename != p_discard_path && is_scene_unsaved(i) && !_backup_scene(i)) {
+				continue;
+			}
+
+			reloaded = true;
 			editor_data.set_edited_scene(i);
 			_remove_edited_scene(false);
 
@@ -1743,9 +1860,10 @@ void EditorNode::_reload_modified_scenes() {
 		}
 	}
 
-	_set_current_scene(current_idx);
-	scene_tabs->update_scene_tabs();
-	disk_changed->hide();
+	if (reloaded) {
+		_set_current_scene(current_idx);
+		scene_tabs->update_scene_tabs();
+	}
 }
 
 void EditorNode::_reload_project_settings() {
@@ -3824,6 +3942,14 @@ void EditorNode::_menu_option_confirm(int p_option, bool p_confirmed) {
 			_discard_changes();
 		} break;
 
+		case SCENE_RESTORE_BACKUP: {
+			restore_backup(editor_data.get_scene_path(editor_data.get_edited_scene()));
+		} break;
+
+		case PROJECT_RESTORE_SETTINGS_BACKUP: {
+			restore_backup(ProjectSettings::get_singleton()->get_resource_path().path_join("project.godot"));
+		} break;
+
 		case EditorSceneTabs::SCENE_SHOW_IN_FILESYSTEM: {
 			String path = editor_data.get_scene_path(scene_tabs->get_option_tab());
 			if (!path.is_empty()) {
@@ -4453,7 +4579,13 @@ void EditorNode::_update_file_menu_opened() {
 		file_menu->set_item_disabled(file_menu->get_item_index(SCENE_SAVE_ALL_SCENES), true);
 		file_menu->set_item_tooltip(file_menu->get_item_index(SCENE_SAVE_ALL_SCENES), TTR("All scenes are already saved."));
 	}
+	file_menu->set_item_disabled(file_menu->get_item_index(SCENE_RESTORE_BACKUP), !HEBackups::has_backup(editor_data.get_scene_path(editor_data.get_edited_scene())));
 	_update_undo_redo_allowed();
+}
+
+void EditorNode::_update_project_menu_opened() {
+	const String path = ProjectSettings::get_singleton()->get_resource_path().path_join("project.godot");
+	project_menu->set_item_disabled(project_menu->get_item_index(PROJECT_RESTORE_SETTINGS_BACKUP), !HEBackups::has_backup(path));
 }
 
 void EditorNode::_palette_quick_open_dialog() {
@@ -8333,6 +8465,7 @@ void EditorNode::_build_file_menu(bool p_dark_mode) {
 	file_menu->add_separator();
 
 	file_menu->add_shortcut(ED_GET_SHORTCUT("editor/reload_saved_scene"), SCENE_RELOAD_SAVED_SCENE);
+	file_menu->add_shortcut(ED_GET_SHORTCUT("editor/restore_backup"), SCENE_RESTORE_BACKUP);
 	file_menu->add_icon_shortcut(get_editor_theme_native_menu_icon(SNAME("CloseScene"), menu_type == MENU_TYPE_GLOBAL, p_dark_mode), ED_GET_SHORTCUT("editor/close_scene"), SCENE_CLOSE);
 	file_menu->add_shortcut(ED_GET_SHORTCUT("editor/close_all_scenes"), SCENE_CLOSE_ALL);
 #ifdef MACOS_ENABLED
@@ -8393,6 +8526,7 @@ void EditorNode::_build_project_menu(bool p_dark_mode) {
 #ifdef WEB_ENABLED
 	project_menu->add_icon_shortcut(get_editor_theme_native_menu_icon(SNAME("Download"), menu_type == MENU_TYPE_GLOBAL, p_dark_mode), ED_GET_SHORTCUT("editor/download_project_source"), PROJECT_DOWNLOAD_SOURCE);
 #endif
+	project_menu->add_shortcut(ED_GET_SHORTCUT("editor/restore_project_settings_backup"), PROJECT_RESTORE_SETTINGS_BACKUP);
 	project_menu->add_shortcut(ED_GET_SHORTCUT("editor/reload_current_project"), PROJECT_RELOAD_CURRENT_PROJECT);
 	project_menu->add_icon_shortcut(get_editor_theme_native_menu_icon(SNAME("Close"), menu_type == MENU_TYPE_GLOBAL, p_dark_mode), ED_GET_SHORTCUT("editor/quit_to_project_list"), PROJECT_QUIT_TO_PROJECT_MANAGER, true);
 }
@@ -9327,6 +9461,8 @@ EditorNode::EditorNode() {
 	ED_SHORTCUT("editor/export_as_mesh_library", TTRC("MeshLibrary..."));
 
 	ED_SHORTCUT_AND_COMMAND("editor/reload_saved_scene", TTRC("Reload Saved Scene"));
+	ED_SHORTCUT_AND_COMMAND("editor/restore_backup", TTRC("Restore Version from Before Reload"));
+	ED_SHORTCUT_AND_COMMAND("editor/restore_project_settings_backup", TTRC("Restore Project Settings from Before Reload"));
 	ED_SHORTCUT_AND_COMMAND("editor/close_scene", TTRC("Close Scene"), KeyModifierMask::CMD_OR_CTRL + KeyModifierMask::SHIFT + Key::W);
 	ED_SHORTCUT_AND_COMMAND("editor/close_all_scenes", TTRC("Close All Scenes"));
 	ED_SHORTCUT_OVERRIDE("editor/close_scene", "macos", KeyModifierMask::CMD_OR_CTRL + Key::W);
@@ -9420,6 +9556,7 @@ EditorNode::EditorNode() {
 
 	project_menu = memnew(PopupMenu);
 	project_menu->connect(SceneStringName(id_pressed), callable_mp(this, &EditorNode::_menu_option));
+	project_menu->connect("about_to_popup", callable_mp(this, &EditorNode::_update_project_menu_opened));
 	_add_to_main_menu(TTRC("Project"), project_menu);
 
 	debug_menu = memnew(PopupMenu);
@@ -9691,36 +9828,6 @@ EditorNode::EditorNode() {
 	add_child(audio_preview_gen);
 
 	add_editor_plugin(memnew(DebuggerEditorPlugin(debug_menu)));
-
-	disk_changed = memnew(ConfirmationDialog);
-	{
-		disk_changed->set_title(TTR("Files have been modified outside Godot"));
-
-		VBoxContainer *vbc = memnew(VBoxContainer);
-		disk_changed->add_child(vbc);
-
-		Label *dl = memnew(Label);
-		dl->set_text(TTR("The following files are newer on disk:"));
-		vbc->add_child(dl);
-
-		disk_changed_list = memnew(Tree);
-		disk_changed_list->set_accessibility_name(TTRC("The following files are newer on disk:"));
-		vbc->add_child(disk_changed_list);
-		disk_changed_list->set_v_size_flags(Control::SIZE_EXPAND_FILL);
-
-		Label *what_action_label = memnew(Label);
-		what_action_label->set_text(TTR("What action should be taken?"));
-		vbc->add_child(what_action_label);
-
-		disk_changed->connect(SceneStringName(confirmed), callable_mp(this, &EditorNode::_reload_modified_scenes));
-		disk_changed->connect(SceneStringName(confirmed), callable_mp(this, &EditorNode::_reload_project_settings));
-		disk_changed->set_ok_button_text(TTR("Reload from disk"));
-
-		disk_changed->add_button(TTR("Ignore external changes"), !DisplayServer::get_singleton()->get_swap_cancel_ok(), "resave");
-		disk_changed->connect("custom_action", callable_mp(this, &EditorNode::_resave_externally_modified_scenes));
-	}
-
-	gui_base->add_child(disk_changed);
 
 	project_data_missing = memnew(ConfirmationDialog);
 	project_data_missing->set_flag(Window::FLAG_RESIZE_DISABLED, true);

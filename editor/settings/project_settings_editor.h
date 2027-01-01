@@ -155,6 +155,7 @@ public:
 	SectionedInspector *get_inspector() { return general_settings_inspector; }
 
 	void queue_save();
+	bool has_unsaved_changes() const { return settings_changed; }
 	void connect_filesystem_dock_signals(FileSystemDock *p_fs_dock);
 
 	ProjectSettingsEditor(EditorData *p_data);

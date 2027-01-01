@@ -173,6 +173,7 @@ class DocumentEditorContainer : public MarginContainer {
 		FILE_MENU_SAVE,
 		FILE_MENU_SAVE_AS,
 		FILE_MENU_SAVE_ALL,
+		FILE_MENU_RESTORE_BACKUP,
 
 		FILE_MENU_INSPECT,
 		FILE_MENU_INSPECT_NATIVE_SHADER_CODE,
@@ -318,6 +319,7 @@ class DocumentEditorContainer : public MarginContainer {
 
 	void _resave_scripts(const String &p_str);
 
+	bool _backup_text(ScriptEditorBase *p_seb) const;
 	bool _test_script_times_on_disk(Ref<Resource> p_for_script = Ref<Resource>());
 	bool _script_exists(const String &p_path) const;
 
@@ -476,6 +478,8 @@ public:
 	void get_breakpoints(List<String> *p_breakpoints);
 
 	void reload_open_files();
+	// Keeps the unsaved changes of the file in the backups and makes it reload in the next check.
+	bool prepare_restore(const String &p_path);
 	PackedStringArray get_unsaved_files() const;
 	PackedStringArray get_unsaved_scripts() const;
 	void save_current_script();

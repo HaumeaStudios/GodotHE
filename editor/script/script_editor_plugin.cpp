@@ -56,6 +56,7 @@
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "editor/file_system/editor_paths.h"
+#include "editor/file_system/he_backups.h"
 #include "editor/gui/code_editor.h"
 #include "editor/gui/editor_file_dialog.h"
 #include "editor/gui/editor_he_widgets.h"
@@ -1536,6 +1537,28 @@ void DocumentEditorContainer::_live_auto_reload_running_scripts() {
 	script_paths_to_reload.clear();
 }
 
+bool DocumentEditorContainer::_backup_text(ScriptEditorBase *p_seb) const {
+	TextEditorBase *teb = Object::cast_to<TextEditorBase>(p_seb);
+	return !teb || HEBackups::save_text(p_seb->edited_file_data.path, teb->get_code_editor()->get_text_editor()->get_text());
+}
+
+bool DocumentEditorContainer::prepare_restore(const String &p_path) {
+	for (int i = 0; i < tab_container->get_tab_count(); i++) {
+		ScriptEditorBase *seb = Object::cast_to<ScriptEditorBase>(tab_container->get_tab_control(i));
+		if (!seb || seb->edited_file_data.path != p_path) {
+			continue;
+		}
+		if (seb->is_unsaved()) {
+			if (!_backup_text(seb)) {
+				return false;
+			}
+			seb->tag_saved_version();
+		}
+		seb->edited_file_data.last_modified_time = 0;
+	}
+	return true;
+}
+
 bool DocumentEditorContainer::_test_script_times_on_disk(Ref<Resource> p_for_script) {
 	disk_changed_list->clear();
 	TreeItem *r = disk_changed_list->create_item();
@@ -1563,10 +1586,19 @@ bool DocumentEditorContainer::_test_script_times_on_disk(Ref<Resource> p_for_scr
 		uint64_t date = FileAccess::get_modified_time(seb->edited_file_data.path);
 
 		if (last_date != date) {
+			if (use_autoreload && seb->is_unsaved()) {
+				if (date == 0) {
+					continue; // The file was removed, so the editor has the only copy.
+				}
+				if (!_backup_text(seb)) {
+					need_ask = true;
+				}
+			}
+
 			TreeItem *ti = disk_changed_list->create_item(r);
 			ti->set_text(0, seb->edited_file_data.path.get_file());
 
-			if (!use_autoreload || seb->is_unsaved()) {
+			if (!use_autoreload) {
 				need_ask = true;
 			}
 			need_reload = true;
@@ -2018,6 +2050,10 @@ void DocumentEditorContainer::_menu_option(int p_option) {
 				if (scr.is_valid()) {
 					update_docs_from_script(scr);
 				}
+			} break;
+
+			case FILE_MENU_RESTORE_BACKUP: {
+				EditorNode::get_singleton()->restore_backup(seb->get_edited_resource()->get_path());
 			} break;
 
 			case FILE_MENU_SOFT_RELOAD_TOOL: {
@@ -3420,6 +3456,7 @@ void DocumentEditorContainer::_prepare_file_menu() {
 		p_menu->set_item_disabled(p_menu->get_item_index(FILE_MENU_SAVE), res.is_null());
 		p_menu->set_item_disabled(p_menu->get_item_index(FILE_MENU_SAVE_AS), res.is_null());
 	}
+	p_menu->set_item_disabled(p_menu->get_item_index(FILE_MENU_RESTORE_BACKUP), res.is_null() || !HEBackups::has_backup(res->get_path()));
 	p_menu->set_item_disabled(p_menu->get_item_index(FILE_MENU_SAVE_ALL), !_has_script_tab());
 	p_menu->set_item_disabled(p_menu->get_item_index(FILE_MENU_CLOSE), tab_container->get_tab_count() < 1);
 	p_menu->set_item_disabled(p_menu->get_item_index(FILE_MENU_CLOSE_ALL), tab_container->get_tab_count() < 1);
@@ -4188,6 +4225,7 @@ DocumentEditorContainer::DocumentEditorContainer(bool p_is_main_editor, const St
 	file_menu->get_popup()->add_shortcut(ED_GET_SHORTCUT("script_editor/save"), FILE_MENU_SAVE);
 	file_menu->get_popup()->add_shortcut(ED_GET_SHORTCUT("script_editor/save_as"), FILE_MENU_SAVE_AS);
 	file_menu->get_popup()->add_shortcut(ED_GET_SHORTCUT("script_editor/save_all"), FILE_MENU_SAVE_ALL);
+	file_menu->get_popup()->add_shortcut(ED_GET_SHORTCUT("editor/restore_backup"), FILE_MENU_RESTORE_BACKUP);
 	file_menu->get_popup()->add_separator();
 	file_menu->get_popup()->add_shortcut(ED_GET_SHORTCUT("script_editor/close_file"), FILE_MENU_CLOSE);
 	file_menu->get_popup()->add_shortcut(ED_GET_SHORTCUT("script_editor/close_all"), FILE_MENU_CLOSE_ALL);
