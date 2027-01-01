@@ -53,6 +53,8 @@
 #include "editor/gui/create_dialog.h"
 #include "editor/gui/directory_create_dialog.h"
 #include "editor/gui/editor_dir_dialog.h"
+#include "editor/gui/editor_toaster.h"
+#include "editor/gui/progress_dialog.h"
 #include "editor/import/3d/scene_import_settings.h"
 #include "editor/inspector/editor_context_menu_plugin.h"
 #include "editor/inspector/editor_resource_preview.h"
@@ -1878,6 +1880,14 @@ void FileSystemDock::_folder_removed(const String &p_folder) {
 	}
 }
 
+bool FileSystemDock::_warn_if_importing() {
+	if (!ProgressDialog::is_background_frame()) {
+		return false;
+	}
+	EditorToaster::get_singleton()->popup_str(TTR("Files can't be moved, duplicated or removed while the project is being scanned or imported."), EditorToaster::SEVERITY_WARNING);
+	return true;
+}
+
 void FileSystemDock::_rename_operation_confirm(bool p_from_tree) {
 	String new_name;
 	TreeItem *ti = tree->get_edited();
@@ -1908,7 +1918,7 @@ void FileSystemDock::_rename_operation_confirm(bool p_from_tree) {
 	}
 
 	// Restore original name.
-	if (rename_error) {
+	if (rename_error || _warn_if_importing()) {
 		if (ti) {
 			ti->set_text(col_index, old_name);
 		}
@@ -1965,6 +1975,10 @@ void FileSystemDock::_rename_operation_confirm(bool p_from_tree) {
 }
 
 void FileSystemDock::_duplicate_operation_confirm(const String &p_path) {
+	if (_warn_if_importing()) {
+		return;
+	}
+
 	const String base_dir = p_path.trim_suffix("/").get_base_dir();
 	if (!DirAccess::dir_exists_absolute(base_dir)) {
 		Error err = EditorFileSystem::get_singleton()->make_dir_recursive(base_dir);
@@ -2055,6 +2069,10 @@ Vector<String> FileSystemDock::_check_existing() {
 }
 
 void FileSystemDock::_move_operation_confirm(const String &p_to_path, bool p_copy, Overwrite p_overwrite) {
+	if (_warn_if_importing()) {
+		return;
+	}
+
 	if (p_overwrite == OVERWRITE_UNDECIDED) {
 		to_move_path = p_to_path;
 		to_move_or_copy = p_copy;

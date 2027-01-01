@@ -774,6 +774,7 @@ public:
 
 	bool call_build();
 	void scan_external_changes() { _scan_external_changes(); }
+	bool has_scene_modifications_to_restore() const { return !scenes_modification_table.is_empty(); }
 	void call_run_scene(const String &p_scene, Vector<String> &r_args);
 
 	// This is a very naive estimation, but we need something now. Will be reworked later.

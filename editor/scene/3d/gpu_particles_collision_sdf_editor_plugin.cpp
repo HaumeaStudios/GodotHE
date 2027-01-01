@@ -36,10 +36,15 @@
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "editor/gui/editor_file_dialog.h"
+#include "editor/gui/progress_dialog.h"
 #include "scene/3d/gpu_particles_collision_3d.h"
 #include "scene/main/scene_tree.h"
 
 void GPUParticlesCollisionSDF3DEditorPlugin::_bake() {
+	if (ProgressDialog::defer_call(callable_mp(this, &GPUParticlesCollisionSDF3DEditorPlugin::_bake))) {
+		return;
+	}
+
 	if (col_sdf) {
 		if (col_sdf->get_texture().is_null() || !col_sdf->get_texture()->get_path().is_resource_file()) {
 			String path = get_tree()->get_edited_scene_root()->get_scene_file_path();
@@ -141,6 +146,10 @@ void GPUParticlesCollisionSDF3DEditorPlugin::bake_func_end() {
 }
 
 void GPUParticlesCollisionSDF3DEditorPlugin::_sdf_save_path_and_bake(const String &p_path) {
+	if (ProgressDialog::defer_call(callable_mp(this, &GPUParticlesCollisionSDF3DEditorPlugin::_sdf_save_path_and_bake).bind(p_path))) {
+		return;
+	}
+
 	probe_file->hide();
 	if (col_sdf) {
 		Ref<Image> bake_img = col_sdf->bake();

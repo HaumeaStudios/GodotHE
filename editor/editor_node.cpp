@@ -1142,7 +1142,9 @@ void EditorNode::_notification(int p_what) {
 			_scan_external_changes();
 
 			GDExtensionManager *gdextension_manager = GDExtensionManager::get_singleton();
-			callable_mp(gdextension_manager, &GDExtensionManager::reload_extensions).call_deferred();
+			if (!ProgressDialog::defer_call(callable_mp(gdextension_manager, &GDExtensionManager::reload_extensions))) {
+				callable_mp(gdextension_manager, &GDExtensionManager::reload_extensions).call_deferred();
+			}
 		} break;
 
 		case NOTIFICATION_APPLICATION_FOCUS_OUT: {
@@ -1505,6 +1507,8 @@ void EditorNode::_fs_changed() {
 }
 
 void EditorNode::_resources_reimporting(const Vector<String> &p_resources) {
+	ProgressDialog::BackgroundScope scope(false);
+
 	// This will copy all the modified properties of the nodes into 'scenes_modification_table'
 	// before they are actually reimported. It's important to do this before the reimportation
 	// because if a mesh is present in an inherited scene, the resource will be modified in
@@ -1534,6 +1538,8 @@ void EditorNode::_resources_reimporting(const Vector<String> &p_resources) {
 }
 
 void EditorNode::_resources_reimported(const Vector<String> &p_resources) {
+	ProgressDialog::BackgroundScope scope(false);
+
 	int current_tab = scene_tabs->get_current_tab();
 
 	for (const String &res_path : resources_reimported) {
@@ -1786,6 +1792,11 @@ void EditorNode::_open_command_palette() {
 }
 
 Error EditorNode::load_resource(const String &p_resource, bool p_ignore_broken_deps) {
+	if (ProgressDialog::is_background_frame() && EditorFileSystem::get_singleton()->is_waiting_for_import(p_resource)) {
+		ProgressDialog::queue_call(callable_mp(this, &EditorNode::load_resource).bind(p_resource, p_ignore_broken_deps));
+		return OK;
+	}
+
 	dependency_errors.clear();
 
 	Error err;
@@ -4341,6 +4352,10 @@ int EditorNode::_next_unsaved_scene(bool p_valid_filename, int p_start) {
 }
 
 void EditorNode::_exit_editor(int p_exit_code) {
+	if (ProgressDialog::defer_call(callable_mp(this, &EditorNode::_exit_editor).bind(p_exit_code))) {
+		return;
+	}
+
 	exiting = true;
 	waiting_for_first_scan = false;
 	resource_preview->stop(); // Stop early to avoid crashes.
@@ -4621,6 +4636,10 @@ void EditorNode::_update_addon_config() {
 }
 
 void EditorNode::set_addon_plugin_enabled(const String &p_addon, bool p_enabled, bool p_config_changed) {
+	if (ProgressDialog::defer_call(callable_mp(this, &EditorNode::set_addon_plugin_enabled).bind(p_addon, p_enabled, p_config_changed))) {
+		return;
+	}
+
 	String addon_path = p_addon;
 
 	if (!addon_path.begins_with("res://")) {
@@ -5182,6 +5201,12 @@ Error EditorNode::open_scene(const String &p_scene, bool p_ignore_broken_deps, b
 				return OK;
 			}
 		}
+	}
+
+	// Opening a scene without its assets would lose the references to them.
+	if (ProgressDialog::is_background_frame() && EditorFileSystem::get_singleton()->is_waiting_for_import(lpath)) {
+		ProgressDialog::queue_call(callable_mp(this, &EditorNode::open_scene).bind(p_scene, p_ignore_broken_deps, p_set_inherited, p_force_open_imported));
+		return OK;
 	}
 
 	bool ignore_state = !editor_data.get_edited_scene_root();
@@ -7001,6 +7026,10 @@ bool EditorNode::_is_closing_editor() const {
 }
 
 void EditorNode::_restart_editor(bool p_goto_project_manager) {
+	if (ProgressDialog::defer_call(callable_mp(this, &EditorNode::_restart_editor).bind(p_goto_project_manager))) {
+		return;
+	}
+
 	exiting = true;
 
 	if (project_run_bar->is_playing()) {
@@ -7388,6 +7417,10 @@ void EditorNode::reload_scene(const String &p_path) {
 	int scene_idx = -1;
 
 	const String lpath = ProjectSettings::get_singleton()->localize_path(p_path);
+	if (ProgressDialog::is_background_frame() && EditorFileSystem::get_singleton()->is_waiting_for_import(lpath)) {
+		ProgressDialog::queue_call(callable_mp(this, &EditorNode::reload_scene).bind(p_path));
+		return;
+	}
 	for (int i = 0; i < editor_data.get_edited_scene_count(); i++) {
 		if (editor_data.get_scene_path(i) == lpath) {
 			scene_idx = i;

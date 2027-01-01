@@ -185,6 +185,7 @@ class EditorFileSystem : public Node {
 	SafeFlag filesystem_changed_queued;
 	bool scanning = false;
 	bool importing = false;
+	HashSet<String> files_waiting_for_import;
 	bool first_scan = true;
 	bool scan_changes_pending = false;
 	float scan_total;
@@ -351,6 +352,7 @@ class EditorFileSystem : public Node {
 	bool _copy_directory(const String &p_from, const String &p_to, HashMap<String, String> *p_files);
 	void _queue_refresh_filesystem();
 	void _refresh_filesystem();
+	void _reimport_file_with_custom_parameters_deferred(const String &p_file, const String &p_importer, const Dictionary &p_custom_params);
 
 	struct ImportThreadData {
 		const ImportFile *reimport_files;
@@ -387,6 +389,8 @@ public:
 	EditorFileSystemDirectory *get_filesystem();
 	bool is_scanning() const;
 	bool is_importing() const { return importing; }
+	// True if the file, or something it depends on, can't be loaded until the import in progress ends.
+	bool is_waiting_for_import(const String &p_path);
 	bool doing_first_scan() const { return first_scan; }
 	float get_scanning_progress() const;
 	void scan();

@@ -45,6 +45,7 @@
 #include "editor/doc/editor_help.h"
 #include "editor/editor_node.h"
 #include "editor/file_system/editor_paths.h"
+#include "editor/gui/progress_dialog.h"
 #include "editor/inspector/editor_resource_preview.h"
 #include "editor/script/script_editor_plugin.h"
 #include "editor/settings/editor_settings.h"
@@ -1080,6 +1081,10 @@ bool EditorFileSystem::_update_scan_actions() {
 }
 
 void EditorFileSystem::scan() {
+	if (ProgressDialog::defer_call(callable_mp(this, &EditorFileSystem::scan))) {
+		return;
+	}
+
 	if (false /*&& bool(Globals::get_singleton()->get("debug/disable_scan"))*/) {
 		return;
 	}
@@ -1705,6 +1710,10 @@ String EditorFileSystem::_get_file_by_class_name(EditorFileSystemDirectory *p_di
 }
 
 void EditorFileSystem::scan_changes() {
+	if (ProgressDialog::defer_call(callable_mp(this, &EditorFileSystem::scan_changes))) {
+		return;
+	}
+
 	if (first_scan || // Prevent a premature changes scan from inhibiting the first full scan
 			scanning || scanning_changes || thread.is_started()) {
 		scan_changes_pending = true;
@@ -1777,6 +1786,9 @@ void EditorFileSystem::_notification(int p_what) {
 				}
 
 				prevent_recursive_process_hack = true;
+
+				// The editor isn't usable yet during the first scan.
+				ProgressDialog::BackgroundScope background_scope(!first_scan);
 
 				bool done_importing = false;
 
@@ -2393,6 +2405,10 @@ void EditorFileSystem::update_file(const String &p_file) {
 }
 
 void EditorFileSystem::update_files(const Vector<String> &p_script_paths) {
+	if (ProgressDialog::defer_call(callable_mp(this, &EditorFileSystem::update_files).bind(p_script_paths), true)) {
+		return;
+	}
+
 	bool updated = false;
 	bool update_files_icon_cache = false;
 	Vector<EditorFileSystemDirectory::FileInfo *> files_to_update_icon_path;
@@ -3110,7 +3126,28 @@ void EditorFileSystem::_find_group_files(EditorFileSystemDirectory *efd, HashMap
 	}
 }
 
+static Dictionary _to_dictionary(const HashMap<StringName, Variant> &p_params) {
+	Dictionary params;
+	for (const KeyValue<StringName, Variant> &E : p_params) {
+		params[E.key] = E.value;
+	}
+	return params;
+}
+
+void EditorFileSystem::_reimport_file_with_custom_parameters_deferred(const String &p_file, const String &p_importer, const Dictionary &p_custom_params) {
+	HashMap<StringName, Variant> params;
+	for (const KeyValue<Variant, Variant> &E : p_custom_params) {
+		params[E.key] = E.value;
+	}
+	reimport_file_with_custom_parameters(p_file, p_importer, params);
+}
+
 void EditorFileSystem::reimport_file_with_custom_parameters(const String &p_file, const String &p_importer, const HashMap<StringName, Variant> &p_custom_params) {
+	if (ProgressDialog::is_background_frame()) {
+		ProgressDialog::queue_call(callable_mp(this, &EditorFileSystem::_reimport_file_with_custom_parameters_deferred).bind(p_file, p_importer, _to_dictionary(p_custom_params)));
+		return;
+	}
+
 	Vector<String> reloads;
 	reloads.append(p_file);
 
@@ -3221,6 +3258,11 @@ void EditorFileSystem::_queue_refresh_filesystem() {
 }
 
 void EditorFileSystem::_refresh_filesystem() {
+	if (ProgressDialog::defer_call(callable_mp(this, &EditorFileSystem::_refresh_filesystem))) {
+		return;
+	}
+	ProgressDialog::BackgroundScope background_scope(!first_scan);
+
 	for (const ObjectID &id : folders_to_sort) {
 		EditorFileSystemDirectory *dir = ObjectDB::get_instance<EditorFileSystemDirectory>(id);
 		if (dir) {
@@ -3244,9 +3286,46 @@ void EditorFileSystem::_reimport_thread(uint32_t p_index, ImportThreadData *p_im
 	p_import_data->imported_sem->post();
 }
 
+bool EditorFileSystem::is_waiting_for_import(const String &p_path) {
+	if (!updating_scan_actions && !importing) {
+		return false;
+	}
+	if (!importing) {
+		// The files to import are not known yet.
+		return true;
+	}
+
+	HashSet<String> visited;
+	List<String> pending;
+	pending.push_back(ResourceUID::ensure_path(p_path));
+	while (!pending.is_empty()) {
+		const String path = pending.front()->get();
+		pending.pop_front();
+		if (visited.has(path)) {
+			continue;
+		}
+		visited.insert(path);
+		if (files_waiting_for_import.has(path)) {
+			return true;
+		}
+		for (const String &dependency : _get_dependencies(path)) {
+			const String dependency_path = ResourceUID::ensure_path(dependency.get_slice("::", 0));
+			pending.push_back(dependency_path.begins_with("uid://") ? dependency.get_slice("::", 2) : dependency_path);
+		}
+	}
+	return false;
+}
+
 void EditorFileSystem::reimport_files(const Vector<String> &p_files) {
+	if (ProgressDialog::defer_call(callable_mp(this, &EditorFileSystem::reimport_files).bind(p_files), true)) {
+		return;
+	}
+
 	ERR_FAIL_COND_MSG(importing, "Attempted to call reimport_files() recursively, this is not allowed.");
 	importing = true;
+	for (const String &file : p_files) {
+		files_waiting_for_import.insert(ResourceUID::ensure_path(file));
+	}
 
 	Vector<String> reloads;
 
@@ -3313,6 +3392,11 @@ void EditorFileSystem::reimport_files(const Vector<String> &p_files) {
 	// Emit the resource_reimporting signal for the single file before the actual importation.
 	emit_signal(SNAME("resources_reimporting"), reloads);
 
+	if (!EditorNode::is_cmdline_mode() && EditorNode::get_singleton()->has_scene_modifications_to_restore()) {
+		// The nodes that use the reimported scenes are replaced at the end, so they can't change until then.
+		ProgressDialog::get_singleton()->set_task_blocking("reimport", true);
+	}
+
 #ifdef WEB_ENABLED
 	// On web, busy-wait loops on the main thread block the JavaScript event loop,
 	// causing the browser tab to appear frozen. Disable threaded imports entirely.
@@ -3334,8 +3418,8 @@ void EditorFileSystem::reimport_files(const Vector<String> &p_files) {
 
 		if (use_multiple_threads && reimport_files[i].threaded) {
 			if (i + 1 == reimport_files.size() || reimport_files[i + 1].importer != reimport_files[from].importer || groups_to_reimport.has(reimport_files[i + 1].path)) {
-				if (from - i == 0) {
-					// Single file, do not use threads.
+				if (from - i == 0 && !ProgressDialog::is_background_scope()) {
+					// Single file, do not use threads, except to keep the editor usable while it is imported.
 					ep->step(reimport_files[i].path.get_file(), i, false);
 					_reimport_file(reimport_files[i].path);
 				} else {
@@ -3420,6 +3504,7 @@ void EditorFileSystem::reimport_files(const Vector<String> &p_files) {
 	DisplayServer::get_singleton()->window_set_vsync_mode(old_vsync_mode);
 
 	importing = false;
+	files_waiting_for_import.clear();
 
 	ep = memnew(EditorProgress("reimport", TTR("(Re)Importing Assets"), p_files.size()));
 	ep->step(TTR("Executing post-reimport operations..."), 0, true);

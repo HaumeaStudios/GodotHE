@@ -37,6 +37,7 @@
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "editor/gui/editor_toaster.h"
+#include "editor/gui/progress_dialog.h"
 #include "editor/run/game_view_plugin.h"
 #include "editor/scene/editor_scene_tabs.h"
 #include "editor/settings/editor_command_palette.h"
@@ -153,6 +154,11 @@ void EditorBottomPanel::_update_game_cutout() {
 		card = Rect2(get_global_position() + Point2(gap, 0), Size2(get_size().x - gap * 2, get_size().y - _get_tabs_height() - gap));
 		card.size.y = MAX(0, MIN(card.get_end().y, tabs_top) - card.position.y);
 		card.position += get_window()->get_position();
+	} else if (ProgressDialog::get_singleton() && ProgressDialog::get_singleton()->get_window() == get_window()) {
+		card = ProgressDialog::get_singleton()->get_panel_rect();
+		if (card.has_area()) {
+			card.position += get_window()->get_position();
+		}
 	}
 	game_view->set_game_cutout(card, 8 * EDSCALE);
 }

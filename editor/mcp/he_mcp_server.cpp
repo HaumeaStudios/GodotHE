@@ -37,6 +37,7 @@
 #include "core/object/class_db.h"
 #include "core/os/os.h"
 #include "editor/editor_node.h"
+#include "editor/gui/progress_dialog.h"
 #include "editor/settings/editor_settings.h"
 #include "main/main.h"
 
@@ -193,7 +194,8 @@ bool HEMCPServer::_poll_client(Client &r_client) {
 		r_client.input.resize(offset + received);
 		r_client.last_activity = now;
 	}
-	while (r_client.call.is_null() && r_client.output.is_empty() && !r_client.close_when_written && _take_request(r_client)) {
+	// Keep new requests for later during an import, since part of their work would be left for the end of it.
+	while (!ProgressDialog::is_background_frame() && r_client.call.is_null() && r_client.output.is_empty() && !r_client.close_when_written && _take_request(r_client)) {
 	}
 
 	if (r_client.written < r_client.output.size()) {

@@ -37,6 +37,7 @@
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "editor/gui/editor_file_dialog.h"
+#include "editor/gui/progress_dialog.h"
 #include "scene/3d/lightmap_gi.h"
 #include "scene/main/scene_tree.h"
 #include "servers/display/display_server.h"
@@ -45,6 +46,10 @@
 #include "modules/modules_enabled.gen.h" // For lightmapper_rd.
 
 void LightmapGIEditorPlugin::_bake_select_file(const String &p_file) {
+	if (ProgressDialog::defer_call(callable_mp(this, &LightmapGIEditorPlugin::_bake_select_file).bind(p_file))) {
+		return;
+	}
+
 	if (lightmap) {
 		LightmapGI::BakeError err = LightmapGI::BAKE_ERROR_OK;
 		const uint64_t time_started = OS::get_singleton()->get_ticks_msec();

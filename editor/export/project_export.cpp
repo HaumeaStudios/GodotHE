@@ -42,6 +42,7 @@
 #include "editor/export/he_export_panel.h"
 #include "editor/file_system/editor_file_system.h"
 #include "editor/gui/editor_file_dialog.h"
+#include "editor/gui/progress_dialog.h"
 #include "editor/import/resource_importer_texture_settings.h"
 #include "editor/inspector/editor_properties.h"
 #include "editor/settings/editor_settings.h"
@@ -1456,6 +1457,10 @@ void ProjectExportDialog::_export_pck_zip() {
 }
 
 void ProjectExportDialog::_export_pck_zip_selected(const String &p_path) {
+	if (ProgressDialog::defer_call(callable_mp(this, &ProjectExportDialog::_export_pck_zip_selected).bind(p_path))) {
+		return;
+	}
+
 	Ref<EditorExportPreset> current = get_current_preset();
 	ERR_FAIL_COND(current.is_null());
 	Ref<EditorExportPlatform> platform = current->get_platform();
@@ -1523,6 +1528,10 @@ void ProjectExportDialog::_export_project() {
 }
 
 void ProjectExportDialog::_export_project_to_path(const String &p_path) {
+	if (ProgressDialog::defer_call(callable_mp(this, &ProjectExportDialog::_export_project_to_path).bind(p_path))) {
+		return;
+	}
+
 	// Save this name for use in future exports (but drop the file extension)
 	default_filename = p_path.get_file().get_basename();
 	EditorSettings::get_singleton()->set_project_metadata("export_options", "default_filename", default_filename);
@@ -1565,6 +1574,10 @@ void ProjectExportDialog::_export_all_dialog_action(const String &p_str) {
 }
 
 void ProjectExportDialog::_export_all(bool p_debug) {
+	if (ProgressDialog::defer_call(callable_mp(this, &ProjectExportDialog::_export_all).bind(p_debug))) {
+		return;
+	}
+
 	exporting = true;
 	bool show_dialog = false;
 

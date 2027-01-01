@@ -37,9 +37,14 @@
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "editor/gui/editor_file_dialog.h"
+#include "editor/gui/progress_dialog.h"
 #include "scene/main/scene_tree.h"
 
 void VoxelGIEditorPlugin::_bake() {
+	if (ProgressDialog::defer_call(callable_mp(this, &VoxelGIEditorPlugin::_bake))) {
+		return;
+	}
+
 	if (voxel_gi) {
 		Ref<VoxelGIData> voxel_gi_data = voxel_gi->get_probe_data();
 
@@ -167,6 +172,10 @@ void VoxelGIEditorPlugin::bake_func_end() {
 }
 
 void VoxelGIEditorPlugin::_voxel_gi_save_path_and_bake(const String &p_path) {
+	if (ProgressDialog::defer_call(callable_mp(this, &VoxelGIEditorPlugin::_voxel_gi_save_path_and_bake).bind(p_path))) {
+		return;
+	}
+
 	probe_file->hide();
 	if (voxel_gi) {
 		voxel_gi->bake();

@@ -32,8 +32,8 @@
 
 #include "scene/gui/box_container.h"
 #include "scene/gui/button.h"
-#include "scene/gui/center_container.h"
 #include "scene/gui/label.h"
+#include "scene/gui/margin_container.h"
 #include "scene/gui/progress_bar.h"
 
 class BackgroundProgress : public HBoxContainer {
@@ -63,14 +63,18 @@ public:
 
 class PanelContainer;
 
-class ProgressDialog : public CenterContainer {
-	GDCLASS(ProgressDialog, CenterContainer);
+// Shows the progress of the tasks in a corner. Tasks block the editor while they run, except the ones
+// started inside a BackgroundScope, which let the user keep working between their steps.
+class ProgressDialog : public MarginContainer {
+	GDCLASS(ProgressDialog, MarginContainer);
+
 	struct Task {
 		String task;
 		VBoxContainer *vb = nullptr;
 		ProgressBar *progress = nullptr;
 		Label *state = nullptr;
 		uint64_t last_progress_tick = 0;
+		bool blocking = true;
 	};
 	HBoxContainer *cancel_hb = nullptr;
 	Button *cancel = nullptr;
@@ -84,6 +88,24 @@ class ProgressDialog : public CenterContainer {
 	Size2 main_border_size;
 
 	static ProgressDialog *singleton;
+	static bool background_scope;
+	static int background_frames;
+
+	struct DeferredCall {
+		Callable callable;
+		bool background = false;
+	};
+	List<DeferredCall> deferred_calls;
+	bool running_deferred_calls = false;
+
+	bool blocking = false;
+	uint64_t background_start_tick = 0;
+	uint64_t last_input_tick = 0;
+
+	bool _has_blocking_tasks() const;
+	void _set_blocking(bool p_blocking);
+	void _update_margins();
+	void _run_deferred_calls();
 	void _popup();
 
 	void _cancel_pressed();
@@ -94,8 +116,32 @@ class ProgressDialog : public CenterContainer {
 
 protected:
 	void _notification(int p_what);
+	virtual void input(const Ref<InputEvent> &p_event) override;
 
 public:
+	// Decides if the tasks added while it exists let the user keep working.
+	class BackgroundScope {
+		bool previous = false;
+
+	public:
+		BackgroundScope(bool p_background) {
+			previous = background_scope;
+			background_scope = p_background;
+		}
+		~BackgroundScope() { background_scope = previous; }
+	};
+
+	// True in the code that runs in the frames drawn between the steps of a background task.
+	static bool is_background_frame();
+	static bool is_background_scope() { return background_scope; }
+	// Runs the call once there are no tasks left.
+	static void queue_call(const Callable &p_callable, bool p_background = false);
+	// Does the same if this is a background frame. Otherwise, returns false and the caller has to go on.
+	static bool defer_call(const Callable &p_callable, bool p_background = false);
+
+	void set_task_blocking(const String &p_task, bool p_blocking);
+	Rect2 get_panel_rect() const;
+
 	static ProgressDialog *get_singleton() { return singleton; }
 	void add_task(const String &p_task, const String &p_label, int p_steps, bool p_can_cancel = false);
 	bool task_step(const String &p_task, const String &p_state, int p_step = -1, bool p_force_redraw = true);

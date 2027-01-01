@@ -39,6 +39,7 @@
 #include "editor/editor_string_names.h"
 #include "editor/editor_undo_redo_manager.h"
 #include "editor/file_system/editor_file_system.h"
+#include "editor/gui/progress_dialog.h"
 #include "editor/inspector/editor_resource_preview.h"
 #include "editor/settings/editor_command_palette.h"
 #include "editor/settings/editor_settings.h"
@@ -705,8 +706,9 @@ void ImportDock::_reimport() {
 		config->save(params->paths[i] + ".import");
 	}
 
-	EditorFileSystem::get_singleton()->reimport_files(params->paths);
-	EditorFileSystem::get_singleton()->filesystem_changed(); // It changed, so force emitting the signal.
+	// Queued so it runs outside of the input event, which allows using the editor in the meantime.
+	ProgressDialog::queue_call(callable_mp(EditorFileSystem::get_singleton(), &EditorFileSystem::reimport_files).bind(params->paths), true);
+	ProgressDialog::queue_call(callable_mp(EditorFileSystem::get_singleton(), &EditorFileSystem::filesystem_changed)); // It changed, so force emitting the signal.
 
 	_set_dirty(false);
 }

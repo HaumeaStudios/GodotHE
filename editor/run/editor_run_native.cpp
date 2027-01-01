@@ -34,6 +34,7 @@
 #include "editor/editor_node.h"
 #include "editor/export/editor_export.h"
 #include "editor/export/editor_export_platform.h"
+#include "editor/gui/progress_dialog.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
 
@@ -90,6 +91,10 @@ void EditorRunNative::_confirm_run_native() {
 }
 
 Error EditorRunNative::start_run_native(int p_id) {
+	if (ProgressDialog::defer_call(callable_mp(this, &EditorRunNative::start_run_native).bind(p_id))) {
+		return OK;
+	}
+
 	ERR_FAIL_COND_V(p_id < 0, FAILED);
 
 	const int platform = EditorExport::decode_platform_from_id(p_id);

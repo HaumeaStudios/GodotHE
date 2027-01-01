@@ -41,6 +41,8 @@
 #include "editor/file_system/editor_file_system.h"
 #include "editor/gui/editor_file_dialog.h"
 #include "editor/gui/editor_quick_open_dialog.h"
+#include "editor/gui/editor_toaster.h"
+#include "editor/gui/progress_dialog.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/gui/box_container.h"
@@ -800,6 +802,11 @@ void DependencyRemoveDialog::show(const Vector<String> &p_folders, const Vector<
 }
 
 void DependencyRemoveDialog::ok_pressed() {
+	if (ProgressDialog::is_background_frame()) {
+		EditorToaster::get_singleton()->popup_str(TTR("Files can't be moved, duplicated or removed while the project is being scanned or imported."), EditorToaster::SEVERITY_WARNING);
+		return;
+	}
+
 	HashMap<String, StringName> setting_path_map;
 	for (const StringName &setting : FileSystemDock::get_singleton()->get_path_project_settings()) {
 		const String path = ResourceUID::ensure_path(GLOBAL_GET(setting));

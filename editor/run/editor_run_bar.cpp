@@ -43,6 +43,7 @@
 #include "editor/gui/editor_he_widgets.h"
 #include "editor/gui/editor_quick_open_dialog.h"
 #include "editor/gui/editor_toaster.h"
+#include "editor/gui/progress_dialog.h"
 #include "editor/run/editor_run_native.h"
 #include "editor/settings/editor_command_palette.h"
 #include "editor/settings/editor_settings.h"
@@ -254,6 +255,10 @@ void EditorRunBar::_play_current_pressed(int p_menu_item) {
 }
 
 void EditorRunBar::_run_scene(const String &p_scene_path, const Vector<String> &p_run_args) {
+	if (ProgressDialog::defer_call(callable_mp(this, &EditorRunBar::_run_scene).bind(p_scene_path, p_run_args))) {
+		return;
+	}
+
 	ERR_FAIL_COND_MSG(current_mode == RUN_CUSTOM && p_scene_path.is_empty(), "Attempting to run a custom scene with an empty path.");
 
 	if (editor_run.get_status() == EditorRun::STATUS_PLAY) {

@@ -32,6 +32,8 @@
 
 #include "core/object/callable_mp.h"
 #include "core/os/os.h"
+#include "core/os/thread.h"
+#include "editor/editor_main_screen.h"
 #include "editor/editor_node.h"
 #include "editor/gui/editor_splash.h"
 #include "editor/themes/editor_scale.h"
@@ -130,9 +132,14 @@ void BackgroundProgress::end_task(const String &p_task) {
 ////////////////////////////////////////////////
 
 ProgressDialog *ProgressDialog::singleton = nullptr;
+bool ProgressDialog::background_scope = false;
+int ProgressDialog::background_frames = 0;
 
 void ProgressDialog::_notification(int p_what) {
 	switch (p_what) {
+		case NOTIFICATION_PROCESS: {
+			_run_deferred_calls();
+		} break;
 		case NOTIFICATION_VISIBILITY_CHANGED: {
 			Window *base_window = get_window();
 			if (base_window) {
@@ -157,12 +164,113 @@ void ProgressDialog::_notification(int p_what) {
 	}
 }
 
+void ProgressDialog::input(const Ref<InputEvent> &p_event) {
+	last_input_tick = OS::get_singleton()->get_ticks_usec();
+}
+
+bool ProgressDialog::is_background_frame() {
+	return background_frames > 0 && Thread::is_main_thread();
+}
+
+void ProgressDialog::queue_call(const Callable &p_callable, bool p_background) {
+	ERR_FAIL_NULL(singleton);
+	for (const DeferredCall &call : singleton->deferred_calls) {
+		if (call.callable == p_callable) {
+			return;
+		}
+	}
+	singleton->deferred_calls.push_back({ p_callable, p_background });
+	singleton->set_process(true);
+}
+
+bool ProgressDialog::defer_call(const Callable &p_callable, bool p_background) {
+	if (!singleton || !is_background_frame()) {
+		return false;
+	}
+	queue_call(p_callable, p_background);
+	return true;
+}
+
+void ProgressDialog::_run_deferred_calls() {
+	if (running_deferred_calls || background_frames > 0 || !tasks.is_empty()) {
+		return;
+	}
+	running_deferred_calls = true;
+	while (!deferred_calls.is_empty()) {
+		const DeferredCall call = deferred_calls.front()->get();
+		deferred_calls.pop_front();
+		BackgroundScope scope(call.background);
+		call.callable.call();
+	}
+	running_deferred_calls = false;
+	set_process(false);
+}
+
+bool ProgressDialog::_has_blocking_tasks() const {
+	for (const KeyValue<String, Task> &E : tasks) {
+		if (E.value.blocking) {
+			return true;
+		}
+	}
+	return false;
+}
+
 void ProgressDialog::_update_ui() {
 	// Run main loop for two frames.
 	if (is_inside_tree()) {
+		const bool background = !_has_blocking_tasks();
+		BackgroundScope scope(false);
+		background_frames += background ? 1 : 0;
 		DisplayServer::get_singleton()->process_events();
 		Main::iteration();
+		background_frames -= background ? 1 : 0;
 	}
+}
+
+void ProgressDialog::_set_blocking(bool p_blocking) {
+	if (blocking == p_blocking) {
+		return;
+	}
+	blocking = p_blocking;
+	set_mouse_filter(p_blocking ? MOUSE_FILTER_STOP : MOUSE_FILTER_IGNORE);
+
+	// Activate processing of all inputs in EditorNode, and the EditorNode::input method
+	// will discard every key input.
+	if (EditorNode::get_singleton()) {
+		EditorNode::get_singleton()->set_process_input(p_blocking);
+	}
+	// Disable all other windows to prevent interaction with them.
+	for (ObjectID wid : host_windows) {
+		Window *w = ObjectDB::get_instance<Window>(wid);
+		if (w) {
+			w->set_process_mode(p_blocking ? PROCESS_MODE_DISABLED : PROCESS_MODE_INHERIT);
+		}
+	}
+}
+
+void ProgressDialog::_update_margins() {
+	const int margin = 12 * EDSCALE;
+	Point2 end = Point2(margin, margin);
+
+	// In the main window, stay in the corner of the viewport, without covering the docks.
+	const Control *main_screen = EditorNode::get_singleton() && EditorNode::get_editor_main_screen() ? EditorNode::get_editor_main_screen()->get_control() : nullptr;
+	if (main_screen && main_screen->is_visible_in_tree() && main_screen->get_window() == get_window()) {
+		const Rect2 rect = main_screen->get_global_rect();
+		const Size2 window_size = get_window()->get_size();
+		if (rect.size.x > center_panel->get_custom_minimum_size().x) {
+			end.x += MAX(0, is_layout_rtl() ? rect.position.x : window_size.x - rect.get_end().x);
+			end.y += MAX(0, window_size.y - rect.get_end().y);
+		}
+	}
+
+	const bool rtl = is_layout_rtl();
+	add_theme_constant_override(SNAME("margin_left"), rtl ? int(end.x) : 0);
+	add_theme_constant_override(SNAME("margin_right"), rtl ? 0 : int(end.x));
+	add_theme_constant_override(SNAME("margin_bottom"), int(end.y));
+}
+
+Rect2 ProgressDialog::get_panel_rect() const {
+	return is_visible_in_tree() ? center_panel->get_global_rect() : Rect2();
 }
 
 void ProgressDialog::_popup() {
@@ -171,24 +279,28 @@ void ProgressDialog::_popup() {
 		return;
 	}
 
-	// Activate processing of all inputs in EditorNode, and the EditorNode::input method
-	// will discard every key input.
-	EditorNode::get_singleton()->set_process_input(true);
-	// Disable all other windows to prevent interaction with them.
-	for (ObjectID wid : host_windows) {
-		Window *w = ObjectDB::get_instance<Window>(wid);
-		if (w) {
-			w->set_process_mode(PROCESS_MODE_DISABLED);
-		}
-	}
+	const bool was_blocking = blocking;
+	_set_blocking(_has_blocking_tasks());
 
 	Size2 ms = main->get_combined_minimum_size();
-	ms.width = MAX(500 * EDSCALE, ms.width);
+	ms.width = MAX(320 * EDSCALE, ms.width);
 	ms += main_border_size;
 
 	center_panel->set_custom_minimum_size(ms);
 
-	if (is_ready()) {
+	if (!blocking) {
+		// Don't show tasks that end right away.
+		if (background_start_tick == 0) {
+			background_start_tick = OS::get_singleton()->get_ticks_usec();
+		}
+		if (!is_visible() && OS::get_singleton()->get_ticks_usec() - background_start_tick < 300000) {
+			return;
+		}
+	}
+
+	if (is_visible() && was_blocking == blocking && !blocking) {
+		_update_margins();
+	} else if (is_ready()) {
 		_reparent_and_show();
 	} else {
 		callable_mp(this, &ProgressDialog::_reparent_and_show).call_deferred();
@@ -196,15 +308,21 @@ void ProgressDialog::_popup() {
 }
 
 void ProgressDialog::_reparent_and_show() {
-	Window *current_window = SceneTree::get_singleton()->get_root()->get_last_exclusive_window();
+	Window *root = SceneTree::get_singleton()->get_root();
+	Window *current_window = blocking ? root->get_last_exclusive_window() : root;
 	ERR_FAIL_NULL(current_window);
-	reparent(current_window);
+	if (get_parent() != current_window) {
+		reparent(current_window);
+	}
 
-	// Ensures that events are properly released before the dialog blocks input.
-	bool window_is_input_disabled = current_window->is_input_disabled();
-	current_window->set_disable_input(!window_is_input_disabled);
-	current_window->set_disable_input(window_is_input_disabled);
+	if (blocking) {
+		// Ensures that events are properly released before the dialog blocks input.
+		bool window_is_input_disabled = current_window->is_input_disabled();
+		current_window->set_disable_input(!window_is_input_disabled);
+		current_window->set_disable_input(window_is_input_disabled);
+	}
 
+	_update_margins();
 	show();
 }
 
@@ -216,6 +334,7 @@ void ProgressDialog::add_task(const String &p_task, const String &p_label, int p
 
 	ERR_FAIL_COND_MSG(tasks.has(p_task), "Task '" + p_task + "' already exists.");
 	ProgressDialog::Task t;
+	t.blocking = !background_scope;
 	t.vb = memnew(VBoxContainer);
 	VBoxContainer *vb2 = memnew(VBoxContainer);
 	t.vb->add_margin_child(p_label, vb2);
@@ -238,7 +357,7 @@ void ProgressDialog::add_task(const String &p_task, const String &p_label, int p
 	cancel_hb->move_to_front();
 	canceled = false;
 	_popup();
-	if (p_can_cancel) {
+	if (p_can_cancel && blocking) {
 		cancel->grab_focus();
 	}
 	_update_ui();
@@ -249,8 +368,13 @@ bool ProgressDialog::task_step(const String &p_task, const String &p_state, int 
 
 	Task &t = tasks[p_task];
 	if (!p_force_redraw) {
-		uint64_t tus = OS::get_singleton()->get_ticks_usec();
-		if (tus - t.last_progress_tick < 200000) { //200ms
+		const uint64_t tus = OS::get_singleton()->get_ticks_usec();
+		uint64_t interval = 200000;
+		if (!_has_blocking_tasks()) {
+			// Drawing takes time from the task, so only draw often while the user is doing something.
+			interval = tus - last_input_tick < 1000000 ? 16000 : 100000;
+		}
+		if (tus - t.last_progress_tick < interval) {
 			return canceled;
 		}
 	}
@@ -267,8 +391,12 @@ bool ProgressDialog::task_step(const String &p_task, const String &p_state, int 
 
 	t.state->set_text(p_state);
 	EditorSplash::set_status(vformat("%s (%d%%)", p_state, int(t.progress->get_as_ratio() * 100)));
-	t.last_progress_tick = OS::get_singleton()->get_ticks_usec();
+	if (!_has_blocking_tasks()) {
+		_popup();
+	}
 	_update_ui();
+	// Count the time since the frame ended, so a slow frame doesn't stop the task from advancing.
+	t.last_progress_tick = OS::get_singleton()->get_ticks_usec();
 
 	return canceled;
 }
@@ -276,6 +404,12 @@ bool ProgressDialog::task_step(const String &p_task, const String &p_state, int 
 void ProgressDialog::set_task_indeterminate(const String &p_task, bool p_indeterminate) {
 	ERR_FAIL_COND(!tasks.has(p_task));
 	tasks[p_task].progress->set_indeterminate(p_indeterminate);
+}
+
+void ProgressDialog::set_task_blocking(const String &p_task, bool p_blocking) {
+	ERR_FAIL_COND(!tasks.has(p_task));
+	tasks[p_task].blocking = p_blocking;
+	_popup();
 }
 
 void ProgressDialog::end_task(const String &p_task) {
@@ -287,13 +421,8 @@ void ProgressDialog::end_task(const String &p_task) {
 
 	if (tasks.is_empty()) {
 		hide();
-		EditorNode::get_singleton()->set_process_input(false);
-		for (ObjectID wid : host_windows) {
-			Window *w = ObjectDB::get_instance<Window>(wid);
-			if (w) {
-				w->set_process_mode(PROCESS_MODE_INHERIT);
-			}
-		}
+		_set_blocking(false);
+		background_start_tick = 0;
 	} else {
 		_popup();
 	}
@@ -312,17 +441,19 @@ void ProgressDialog::_cancel_pressed() {
 }
 
 ProgressDialog::ProgressDialog() {
-	// We want to cover the entire screen to prevent the user from interacting with the Editor.
+	// Cover the entire screen to prevent the user from interacting with the Editor during the tasks that block it.
 	set_anchors_and_offsets_preset(Control::PRESET_FULL_RECT);
+	set_mouse_filter(MOUSE_FILTER_IGNORE);
 	// Be sure it's the top most component.
 	set_z_index(RSE::CANVAS_ITEM_Z_MAX);
 	singleton = this;
 	hide();
+	set_process_input(true);
 
 	center_panel = memnew(PanelContainer);
 	add_child(center_panel);
-	center_panel->set_h_size_flags(SIZE_SHRINK_BEGIN);
-	center_panel->set_v_size_flags(SIZE_SHRINK_BEGIN);
+	center_panel->set_h_size_flags(SIZE_SHRINK_END);
+	center_panel->set_v_size_flags(SIZE_SHRINK_END);
 
 	main = memnew(VBoxContainer);
 	center_panel->add_child(main);
