@@ -359,6 +359,7 @@ class DisplayServerX11 : public DisplayServer {
 
 	DisplayServerEnums::WindowID _get_focused_window_or_popup() const;
 	bool _window_focus_check();
+	bool _is_another_client_focused() const;
 
 	void _send_window_event(const WindowData &wd, DisplayServerEnums::WindowEvent p_event);
 	static void _dispatch_input_events(const Ref<InputEvent> &p_event);

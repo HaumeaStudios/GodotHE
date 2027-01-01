@@ -581,6 +581,16 @@ void DisplayServerX11::_mouse_update_mode() {
 		}
 		WindowData &window = windows[window_id];
 
+		if (mouse_mode == DisplayServerEnums::MOUSE_MODE_CAPTURED) {
+			center.x = window.size.width / 2;
+			center.y = window.size.height / 2;
+		}
+		if (_is_another_client_focused()) {
+			// Don't take the mouse from another application. The pointer is grabbed when a window gets the focus.
+			XFlush(x11_display);
+			return;
+		}
+
 		if (XGrabPointer(
 					x11_display, window.x11_window, True,
 					ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
@@ -589,9 +599,6 @@ void DisplayServerX11::_mouse_update_mode() {
 		}
 
 		if (mouse_mode == DisplayServerEnums::MOUSE_MODE_CAPTURED) {
-			center.x = window.size.width / 2;
-			center.y = window.size.height / 2;
-
 			XWarpPointer(x11_display, None, window.x11_window,
 					0, 0, 0, 0, (int)center.x, (int)center.y);
 
@@ -4978,6 +4985,22 @@ bool DisplayServerX11::mouse_process_popups() {
 		}
 	}
 	return closed;
+}
+
+bool DisplayServerX11::_is_another_client_focused() const {
+	Window focused_window = None;
+	int focus_ret_state = 0;
+	XGetInputFocus(x11_display, &focused_window, &focus_ret_state);
+	// Without a window manager, no window may have the focus.
+	if (focused_window == None || focused_window == PointerRoot || focused_window == DefaultRootWindow(x11_display)) {
+		return false;
+	}
+	for (const KeyValue<DisplayServerEnums::WindowID, WindowData> &E : windows) {
+		if (E.value.x11_window == focused_window || E.value.x11_xim_window == focused_window) {
+			return false;
+		}
+	}
+	return true;
 }
 
 bool DisplayServerX11::_window_focus_check() {
